@@ -47,7 +47,7 @@ Commit the synced PCB with the KDL. CI fails if syncing would change the committ
 |---|---|---|
 | Power in/out | J_PWR_IN (XT60PW-M), J_PWR_OUT (XT60PW-F), D_TVS_IN (SMCJ33CA), D_TVS_OUT (SMBJ33CA), D_FLY (B560C) | Bidirectional TVS on both sides; D_FLY clamps inductive kick from motors on the output. |
 | Remote switch | J_SW (JST-XH 4-pin), D_SW (B160) | J_SW 1-2 connects VBAT_IN to VSW_CTRL. Open = the only path from the battery is TVS/MOSFET leakage (< 1 µA). D_SW blocks reverse polarity into the control rail. |
-| Lit switch | J_SW.3/.4, Q_LED (BSS138), R_LED_PU 10 k | J_SW.4 = +5V for separate-terminal LEDs; J_SW.3 = LED return, switched to GND by Q_LED. R_LED_PU holds the gate on from +3V3, so the light is on as soon as the board is; IO12 low turns it off (blink). |
+| Lit switch | J_SW.3/.4, Q_LED (BSS138), R_LED_PU 10 k, R_SW_LED 150 Ω | J_SW.4 = +5V through R_SW_LED (150 Ω, 0.5 W 0805, v1.1) for separate-terminal LEDs; J_SW.3 = LED return, switched to GND by Q_LED. R_LED_PU holds the gate on from +3V3, so the light is on as soon as the board is; IO12 low turns it off (blink). |
 | High-side switch | U_PROT (LM5060), Q1/Q2 (CSD18532Q5B, back-to-back, 2.5 mΩ each), R_GATE, D_GOFF, C_GATE (100 nF 100 V), R_GATE_C (1 k), Q_REV + D_REV + R_REV | Common-source back-to-back N-FETs so the switch blocks both directions. Q_REV clamps V_GS during reverse polarity (LM5060 Fig. 41). C_GATE + R_GATE_C slows the output (~240 V/s typ) to limit inrush into capacitive loads. C_GATE is sized against the start-up timer: worst case at 32 V the gate needs 0.25 s and the timer allows 0.48 s (LM5060 IGATE 17 µA, VGATE-TH 6.5 V, ITIMERL 7 µA, VTMRH 1.70 V, ±10 % parts). 220 nF needed 0.55 s and could latch a start-up fault. |
 | Protection thresholds | R_SENSE 33 k, R_OUT 10 k, C_TIMER 2.2 µF, UVLO 33 k/10 k, OVP 180 k/10 k | V_DS trip ~528 mV across 5 mΩ ≈ 105 A cold / ~45 A at 100 °C (clears 30 A continuous rating); UVLO ≈ 7.5 V rising; OVP ≈ 38 V; C_TIMER 2.2 µF: start-up window ≥ 0.48 s, V_DS fault delay 0.34 s typ / 0.65 s max. |
 | MCU cutoff | Q_CUTOFF (BSS138), R_CUTOFF_PD 100 k | Firmware drives PWR_CUTOFF high to pull LM5060 EN low: load off, MCU stays powered from VSW_CTRL to report the fault. Pull-down keeps the load on through MCU boot/reset. |
@@ -80,13 +80,19 @@ needs. The labels sit over the tracks that run into each pin, which prints legib
 | 1 | `BAT+` | VBAT_IN | one side | + | one contact |
 | 2 | `SW` | VSW_RAW | other side | ACC (output) | other contact |
 | 3 | `LED-` | SW_LED_K (Q_LED drain) | — | GND | LED − |
-| 4 | `LED+` | +5V | — | — | LED + |
+| 4 | `LED+` | SW_LED_A (+5V through R_SW_LED, 150 Ω) | — | — | LED + |
 
 - **3-terminal switches** light their LED from the battery, so buy one rated for the pack (12 V for
   lead-acid, 24 V or "12-24 V" for 18-24 V packs). Their LED also sees the full reverse voltage if the
   battery is reversed; that relies on the switch's own protection.
-- **Separate-terminal switches**: buy the **5 V or 6 V LED** version. It runs from the board's 5 V, so
-  the same switch suits every battery from 12 V to 32 V.
+- **Separate-terminal switches** run from the board's 5 V, so the same switch suits every battery
+  from 12 V to 32 V. From v1.1, R_SW_LED (150 Ω) in series with `LED+` limits the current, so a bare
+  LED with no built-in resistor (a "base voltage" LED) is held to 13-20 mA, depending on its colour.
+  A 5 V or 6 V LED version with its own resistor (e.g. Adafruit 915) also works and runs at about
+  half its rated current, so it's a little dimmer.
+- **v1.0 boards have no R_SW_LED:** `LED+` is +5V straight through, so use only a 5 V or 6 V LED
+  version with a built-in resistor (e.g. Adafruit 915). A bare LED would draw hundreds of mA and
+  burn out, and could take Q_LED with it.
 - Battery pins (1-2) are at one end, so a slipped wire can short BAT+ to SW (just turns the board on)
   but never puts the battery on +5V.
 
@@ -257,9 +263,14 @@ unconnected; `stackup check` 84 parts / 48 nets, 0/0/0; PCB sync clean. 433 trac
 GND). Minimum track width is 0.25 mm and minimum clearance 0.2 mm; the 0.5 mm-pitch U1/U2 pads
 have 0.2 mm gaps. 0.2 mm / 0.2 mm is within standard 1 oz rules.
 
+v1.1 (2026-12-07): added R_SW_LED (R28) above J_SW; `LED+` now runs from the old +5V via up to a new
+via and R28 on F.Cu, then back down on B.Cu to J_SW.4. DRC (all severities, zones refilled) 0 / 0;
+`stackup check` 85 parts / 49 nets, 0/0/0; PCB sync clean. 440 tracks, 314 vias. Silkscreen reads
+V1.1.
+
 **Fab files** are in [`production/`](production/): Gerbers + job file (1.6 mm) and PTH/NPTH
 drills with maps in `production/gerbers/`; the purchasing BOM (`stackup bom`) and the placement file in
-`production/bom/`. The placement file lists only assembler-placed parts (69 on the 4-layer board): the BOM's hand-soldered
+`production/bom/`. The placement file lists only assembler-placed parts (70 on the v1.1 board): the BOM's hand-soldered
 parts (connectors, module, sockets, loose jumper shunts) are left out to match its DNP column. The
 sync marks every `hand=#true` footprint *Exclude from position files* and *Exclude from BOM*, so
 `kicad-cli` and the PCBWay plugin leave them out on their own.
@@ -384,7 +395,8 @@ stackup bom PCB/stackup/board.kdl --locked -o PCB/production/bom/DroidPowerSense
   the window is short and the current small. A 60 V FET would remove it, but 2N7002-class parts
   have V_GS(th) up to 2.5 V, too close to a 3.3 V gate drive.
 - **J_SW miswiring:** shorting SW (battery, when on) to LED- while Q_LED is on overloads Q_LED (it
-  fails; the board otherwise survives). Shorting LED+ to anything grounded trips the buck's
+  fails; the board otherwise survives). From v1.1, shorting LED+ to LED- or to ground draws
+  5 V / 150 Ω = 33 mA through R_SW_LED (0.17 W in a 0.5 W part); on v1.0 it trips the buck's
   current limit and resets the MCU until removed.
 - **FET heat at high continuous current, in still air.** Each CSD18532Q5B dissipates ~2.3 W typical
   (2.5 mΩ at 25 °C) to ~3.4 W hot at 30 A, plus ~0.9 W in the shunt: about 5.4-7.7 W on a
@@ -414,8 +426,15 @@ stackup bom PCB/stackup/board.kdl --locked -o PCB/production/bom/DroidPowerSense
   mounting) has a .335" [8.50 mm] insulator and 6.0 mm insertion depth, with a Ø1.02 mm recommended
   hole (`datasheets/Sullins-FemaleHeader.pdf`, catalog p. 114-115; the footprint drills 1.0 mm). The
   ~11 mm module height adds the -M module's own header plastic, which Waveshare doesn't dimension.
+- **R_SW_LED is a 0.5 W anti-surge 0805 (Panasonic ERJ-P06F1500V; alt. Vishay CRCW0805150RFKEAHP),
+  not a 1206:** a 1206 doesn't fit beside J_SW. A plain 0.125 W 0805 would be overloaded by the
+  LED+-to-LED- short (0.17 W). It sits above J_SW (R28), and its vias stay left of the back-side QR
+  code's 1 mm keep-out. The 0.5 W rating is from distributor listings (Farnell, RS); Panasonic's
+  datasheet site timed out (2026-12-07).
 - **Reference designators shifted** when Q_LED/R_LED_PU were added (Stackup assigns them in KDL
   order): the UART FETs are now Q6/Q7 and the former R25-R29 are R26-R30.
+  In v1.1, R_SW_LED took R28, so v1.0's R28-R32 (R_TERM and the UART resistors) are R29-R33 on the
+  v1.1 board and BOM. The old layout scripts in `scripts/` use earlier designators and are history.
 
 ## Bench checklist (first board)
 
@@ -441,3 +460,5 @@ stackup bom PCB/stackup/board.kdl --locked -o PCB/production/bom/DroidPowerSense
 9. Comms grounds: continuity from J5.1, J6.1 and J8.1 to GND (a few ohms through the PTCs), and
    J5.1 to J6.1 directly. With J_PWR_IN's negative disconnected and a current-limited load on LOAD
    OUT returning through a CAN cable's ground, F_CAN_GND trips and the current falls to mA.
+10. Lit switch LED (v1.1): with a bare LED on J3 `LED+`/`LED-`, about 3 V across R28 (~20 mA for red)
+    with the board on; drive IO12 low and the LED goes off.
