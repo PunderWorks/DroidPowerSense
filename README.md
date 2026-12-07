@@ -5,8 +5,8 @@ battery and the rest of the droid, switches the main power from a small remote s
 droid's electronics, and reports battery voltage and current over CAN FD and UART.
 
 <p align="center">
-  <img src="PCB/assets/DroidPowerSense-v1-front.png" alt="DroidPowerSense v1.0, front: XT60 in and out along the top, the ESP32-C5 module in the middle, CAN, UART and jumpers on the right" width="49%">
-  <img src="PCB/assets/DroidPowerSense-v1-rear.png" alt="DroidPowerSense v1.0, back: the marked heatsink area under the power stage" width="49%">
+  <img src="PCB/assets/DroidPowerSense-v1.1-front.png" alt="DroidPowerSense v1.1, front, blue solder mask: XT60 in and out along the top, the ESP32-C5 module in the middle, the remote-switch header with R28 above it on the left, CAN, UART and jumpers on the right" width="49%">
+  <img src="PCB/assets/DroidPowerSense-v1.1-rear.png" alt="DroidPowerSense v1.1, back, blue solder mask: the marked heatsink area under the power stage, the PunderWorks logo, the V1.1 label and the repository QR code" width="49%">
 </p>
 
 ## What it does
