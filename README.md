@@ -95,8 +95,10 @@ Always connect battery negative through the XT60s.
 
 - **3-terminal lit switches** power their light from the battery, so buy one rated for your pack
   (12 V for lead-acid; 24 V or "12-24 V" for 18-24 V packs).
-- **Switches with separate LED terminals:** buy the **5 V or 6 V** LED version. The board powers it
-  from its own 5 V, so the same switch works on any battery.
+- **Switches with separate LED terminals:** the board powers the LED from its own 5 V through a
+  150 Ω resistor, so the same switch works on any battery, and a bare LED without its own resistor
+  is safe. A 5 V or 6 V LED version also works, a little dimmer. **v1.0 boards have no resistor:**
+  on those, use only a 5 V or 6 V LED version with a built-in resistor (e.g. Adafruit 915).
 
 ## Before you power it up
 

@@ -412,7 +412,17 @@ design droidpowersense {
     place pull-up R_LED_PU node=U_MCU.IO12 rail=U_MCU.v3v3 value="10kΩ"
     circuit U_MCU.IO12 Q_LED.GATE name="SW_LED_EN"
     circuit Q_LED.DRAIN J_SW.3 name="SW_LED_K"
-    circuit L_BUCK.B J_SW.4 name="+5V"
+    // R_SW_LED limits J_SW.4 (LED+) so a bare LED with no built-in resistor can't burn out (v1.1).
+    // Bare LED: (5 V - 2.0 V red) / 150 = 20 mA, 60 mW; (5 V - 3.0 V white/blue) / 150 = 13 mA.
+    // A 5 V switch LED with its own ~150 Ohm runs at about half its rated current (dimmer).
+    // Fault: LED+ shorted to LED- with Q_LED on gives 5 V / 150 = 33 mA, 0.17 W: a 0.5 W anti-surge
+    // 0805 (a 1206 doesn't fit beside J_SW) and inside the BSS138's 0.22 A. 3-terminal lit switches
+    // (pin 3 as GND) don't pass through it.
+    place resistor R_SW_LED value="150Ω" footprint="Resistor_SMD:R_0805_2012Metric" \
+        manufacturer="Panasonic" mpn="ERJ-P06F1500V" mouser="667-ERJ-P06F1500V" digikey="10-ERJ-P06F1500VCT-ND" lcsc=C543535 \
+        intent=current-limit note="Lit remote switch LED+ current limit (0805, 0.5 W anti-surge; alt. Vishay CRCW0805150RFKEAHP)"
+    circuit L_BUCK.B R_SW_LED.A name="+5V"
+    circuit R_SW_LED.B J_SW.4 name="SW_LED_A"
 
     // ── CAN FD Interface (TCAN334G + Dual Daisy-Chain JST-XH + Termination Jumper) ───────
     place tcan334g U_CAN footprint="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm" mpn="TCAN334GDR" \
