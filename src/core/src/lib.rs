@@ -9,6 +9,11 @@
 
 #![cfg_attr(not(test), no_std)]
 
+pub mod battery;
 pub mod circuit;
 pub mod ina237;
+pub mod low_battery;
+pub mod preset;
+pub mod protection;
+pub mod status;
 pub mod vbat;
