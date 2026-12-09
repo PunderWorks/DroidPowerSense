@@ -37,29 +37,31 @@ Values marked *(bench)* are starting points to confirm on a real board and pack.
 | id | Name (`model_name`) | Chemistry | Cells | Full (rest) | Empty, 0 % (rest) | Load floor |
 |---|---|---|---|---|---|---|
 | 0 | *unconfigured* | — | — | — | — | — |
-| 1 | `18V/20V Max tool pack` | Li-ion | 5S | 21.0 V | 16.0 V | 14.5 V |
-| 2 | `FLEX 24V tool pack` | Li-ion | 6S | 25.2 V | 19.2 V | 17.4 V |
-| 3 | `6S LiPo` | LiPo | 6S | 25.2 V | 19.8 V | 18.6 V |
-| 4 | `7S Li-ion 24V` | Li-ion | 7S | 29.4 V | 22.4 V | 20.3 V |
+| 1 | `18V/20V Max tool pack` | Li-ion | 5S | 20.5 V | 16.0 V | 14.5 V |
+| 2 | `FLEX 24V tool pack` | Li-ion | 6S | 24.6 V | 19.2 V | 17.4 V |
+| 3 | `6S LiPo` | LiPo | 6S | 24.6 V | 19.8 V | 18.6 V |
+| 4 | `7S Li-ion 24V` | Li-ion | 7S | 28.7 V | 22.4 V | 20.3 V |
 | 5 | `8S LiFePO4 24V` | LiFePO4 | 8S | 27.2 V | 23.2 V | 20.8 V |
 
 These are per-cell values times the cell count, all *(bench)*:
 
 | Chemistry | Full (rest) | Empty (rest) | Load floor |
 |---|---|---|---|
-| Li-ion | 4.20 V | 3.20 V | 2.90 V |
-| LiPo | 4.20 V | 3.30 V | 3.10 V |
+| Li-ion | 4.10 V | 3.20 V | 2.90 V |
+| LiPo | 4.10 V | 3.30 V | 3.10 V |
 | LiFePO4 | 3.40 V | 2.90 V | 2.60 V |
 
 **Columns:**
 - **Full** and **Empty** are rest voltages. They map to 100 % and 0 % on the chemistry's discharge
-  curve.
+  curve. A charged Li-ion or LiPo cell rests at up to 4.20 V; the curve reads 100 % from 4.10 V,
+  as the Snips curve does, so a freshly charged pack shows full.
 - **Load floor** is a hard limit on the raw measured voltage under load (see *Low battery*).
 
 **Curves:** each chemistry has one per-cell curve, scaled by the cell count.
 - **Li-ion and LiPo** start from the Snips Controllers curve
-  ([battery.cpp](https://github.com/PunderWorks/SnipsControllers/blob/main/src/battery.cpp)) with its
-  50 mV load offset removed. Refine them from bench discharges.
+  ([battery.cpp](https://github.com/PunderWorks/SnipsControllers/blob/main/src/battery.cpp)), with
+  its 50 mV load offset added back to make them rest voltages, from 5 % up. The 0 % point is the
+  chemistry's empty voltage. Refine them from bench discharges.
 - **LiFePO4** is flat from about 20 % to 80 %, so a percent from voltage alone is coarse there. Set a
   capacity for these packs (see *Battery level*).
 
@@ -128,7 +130,7 @@ Thresholds are on the smoothed percent, as in Snips. Each follows the Snips rule
 
 | State | Enters at | Action |
 |---|---|---|
-| Warning | ≤ 10 % | Event `LOW_BATT_WARNING`. The switch LED blinks slowly. |
+| Warning | ≤ 10 % (clears at ≥ 12 %) | Event `LOW_BATT_WARNING`. The switch LED blinks slowly. |
 | Critical | ≤ 5 % for 5 s *(debounce)* | Event `LOW_BATT_CRITICAL` with the countdown length. The switch LED blinks fast. The countdown starts. |
 | Recovered | ≥ 7 % during the countdown | Event `LOW_BATT_RECOVERED`. The countdown is cancelled. |
 | Cutoff | Countdown ends | Event `LOW_BATT_CUTOFF`, then a non-emergency cutoff (waits for regen). |
