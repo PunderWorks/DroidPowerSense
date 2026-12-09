@@ -75,6 +75,9 @@ PCB/production/misc/*
 manifest.local.kdl
 ci/stackup/target/
 
+# Firmware build output
+/target/
+
 # 3D model download archives (the extracted models are committed; sources in
 # PCB/libraries/3dmodels/README.md)
 PCB/libraries/3dmodels/*.zip
