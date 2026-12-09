@@ -1,0 +1,406 @@
+# Firmware design
+
+How the DroidPowerSense firmware estimates battery level, protects the load, and talks to a host
+over DroneCAN and serial. This is the protocol both sides build against: DroidPowerSense (DPS)
+implements it, and [Amidala](https://github.com/PunderWorks/Amidala) is the first host.
+
+What the hardware needs from firmware (pins, INA237 setup, the safety items) is in
+[firmware-requirements.md](firmware-requirements.md). This document builds on it and resolves its
+open policy decisions.
+
+Values marked *(bench)* are starting points to confirm on a real board and pack.
+
+## Decisions
+
+- **Batteries:** Li-ion tool packs, LiPo and LiFePO4 only (presets below). No lead-acid and no 12 V
+  packs.
+- **The user picks the battery preset in Amidala.** DPS doesn't guess the battery from its voltage:
+  pack voltage ranges overlap (a 20 V reading is about 70 % on a 5S tool pack and nearly empty on a
+  6S LiPo), and a wrong guess sets the wrong low-voltage cutoff.
+- **DPS owns the preset list.** Amidala reads the catalog from the board, so a new preset needs only
+  a DPS firmware update.
+- **CAN:** DroneCAN on CAN 2.0B at 1 Mbps. Not CAN FD: Amidala's ESP32-S3 has classic CAN only.
+- **Serial:** the same data and commands as ASCII lines. Amidala V1 has no CAN, so serial is its
+  only link.
+- **Both interfaces are always on.**
+- **Overcurrent cutoff fires at once, regen or not.** It can't collide with regen: the INA237 SOVL
+  alert fires only on positive (discharge) current.
+- **Non-emergency cutoffs wait for regen to stop.** This covers low battery and commands
+  (firmware-requirements item 2).
+- **Critical low battery:** DPS sends an event, counts down, then cuts off the load. The countdown
+  gives Amidala time to stop the droid safely.
+- **No automatic retry after a fault.** A cutoff or a latched LM5060 fault clears only on a
+  `RESTORE` command or a power cycle of the remote switch (firmware-requirements item 3).
+
+## Battery presets
+
+| id | Name (`model_name`) | Chemistry | Cells | Full (rest) | Empty, 0 % (rest) | Load floor |
+|---|---|---|---|---|---|---|
+| 0 | *unconfigured* | — | — | — | — | — |
+| 1 | `18V/20V Max tool pack` | Li-ion | 5S | 21.0 V | 16.0 V | 14.5 V |
+| 2 | `FLEX 24V tool pack` | Li-ion | 6S | 25.2 V | 19.2 V | 17.4 V |
+| 3 | `6S LiPo` | LiPo | 6S | 25.2 V | 19.8 V | 18.6 V |
+| 4 | `7S Li-ion 24V` | Li-ion | 7S | 29.4 V | 22.4 V | 20.3 V |
+| 5 | `8S LiFePO4 24V` | LiFePO4 | 8S | 27.2 V | 23.2 V | 20.8 V |
+
+These are per-cell values times the cell count, all *(bench)*:
+
+| Chemistry | Full (rest) | Empty (rest) | Load floor |
+|---|---|---|---|
+| Li-ion | 4.20 V | 3.20 V | 2.90 V |
+| LiPo | 4.20 V | 3.30 V | 3.10 V |
+| LiFePO4 | 3.40 V | 2.90 V | 2.60 V |
+
+**Columns:**
+- **Full** and **Empty** are rest voltages. They map to 100 % and 0 % on the chemistry's discharge
+  curve.
+- **Load floor** is a hard limit on the raw measured voltage under load (see *Low battery*).
+
+**Curves:** each chemistry has one per-cell curve, scaled by the cell count.
+- **Li-ion and LiPo** start from the Snips Controllers curve
+  ([battery.cpp](https://github.com/PunderWorks/SnipsControllers/blob/main/src/battery.cpp)) with its
+  50 mV load offset removed. Refine them from bench discharges.
+- **LiFePO4** is flat from about 20 % to 80 %, so a percent from voltage alone is coarse there. Set a
+  capacity for these packs (see *Battery level*).
+
+**Pack notes:**
+- **Tool packs:** 18 V and 20 V Max packs (DeWalt, Milwaukee M18, Makita, Ryobi) are all 5S. Tool
+  packs have their own protection, and 0 % here is meant to sit just above it. That way the droid
+  shuts down cleanly instead of browning out.
+- **Board limits:** every preset is within the board's 32 V rating and well above the LM5060 UVLO
+  (about 7.5 V).
+
+## Battery level
+
+This adapts the Snips Controllers filter
+([battery_level_filter.cpp](https://github.com/PunderWorks/SnipsControllers/blob/main/src/battery_level_filter.cpp),
+[low_battery.cpp](https://github.com/PunderWorks/SnipsControllers/blob/main/src/low_battery.cpp)).
+Snips smooths a brief XBee transmit sag of about 100 mA. A droid's motors draw 10–30 A for seconds
+at a time, longer than any average can hide. So DPS corrects for sag with the measured current
+before filtering.
+
+1. **Measure.**
+   - While the load is on, use the INA237's VBUS (VOUT) and current. VOUT reads 3.125 mV per step,
+     much cleaner than the ESP32 ADC.
+   - While the load is off, VBUS reads 0 V. Use the IO6 ADC (VSW_CTRL) instead, and add back the
+     D_SW drop.
+2. **Correct for sag.** Rest voltage = V + I × R, where R is the pack resistance plus the board's
+   FETs and shunt.
+   - Each chemistry starts from a default R *(bench)*.
+   - Firmware refines R from ΔV/ΔI across steps in load current larger than 3 A, clamped to a sane
+     range and smoothed. The learned value resets at boot.
+3. **Look up percent.** Piecewise-linear interpolation on the preset's curve, clamped to 0–100 %.
+4. **Coulomb counting** (only if `BATT_CAPACITY_MAH` > 0).
+   - Integrate current from the starting percent.
+   - Correct slowly toward the voltage percent whenever the pack has been near rest (|I| < 1 A) for
+     60 s.
+   - The count is lost at power-off. The next boot restarts from the rest voltage, which is accurate
+     there because the board's typical idle load is well under 1 A.
+5. **Smooth, as Snips does.**
+   - A moving average of the percent with a 5 s time constant, given in milliseconds so it behaves
+     the same at any loop rate.
+   - The reported whole percent changes only once the smoothed value is 0.3 % past the rounding
+     boundary.
+   - The first reading primes the filter.
+
+With preset 0 (unconfigured), the state of charge is reported as unknown (127 in DroneCAN, `-` on
+serial), and no low-battery action is taken.
+
+## Protection
+
+### Overcurrent (emergency)
+
+- **Alert setup:**
+  - Program the INA237 SOVL to `OC_LIMIT_A`.
+  - Use ALATCH = 1, so an alert can't be missed, and SLOWALERT = 0, so the limit is compared against
+    each conversion.
+- **Response:** on ALERT (IO4 falling), set PWR_CUTOFF (IO1) high from the interrupt, not a task,
+  within a few milliseconds.
+  - Record the cutoff reason as overcurrent and send `OVERCURRENT_CUTOFF`.
+  - Don't check for regen.
+- **Conversion times:** choose the INA237 conversion time and averaging so that one conversion plus
+  the interrupt path stays well under 5 ms *(bench: PCB README step 6a)*. Telemetry averaging
+  happens in firmware, not in the INA237.
+
+### Low battery
+
+Thresholds are on the smoothed percent, as in Snips. Each follows the Snips rule shown.
+
+| State | Enters at | Action |
+|---|---|---|
+| Warning | ≤ 10 % | Event `LOW_BATT_WARNING`. The switch LED blinks slowly. |
+| Critical | ≤ 5 % for 5 s *(debounce)* | Event `LOW_BATT_CRITICAL` with the countdown length. The switch LED blinks fast. The countdown starts. |
+| Recovered | ≥ 7 % during the countdown | Event `LOW_BATT_RECOVERED`. The countdown is cancelled. |
+| Cutoff | Countdown ends | Event `LOW_BATT_CUTOFF`, then a non-emergency cutoff (waits for regen). |
+
+**Load floor:** the raw measured voltage below the preset's load floor for 2 s also goes straight to
+Critical. This guards against an R estimate that's too high making the corrected voltage look
+healthier than it is.
+
+**Settings:**
+- `LOWBATT_ACTION` = 0 gives warnings and events only, with no cutoff.
+- The countdown length is `LOWBATT_COUNTDOWN_S`, 30 s by default, as in Snips.
+
+### Non-emergency cutoffs and regen
+
+- **Regen** is current below −0.5 A *(bench)*.
+- A low-battery or commanded cutoff that comes during regen sets `CUTOFF_PENDING_REGEN`. It fires
+  once current has been above −0.5 A for 200 ms. There's no time limit: cutting the switch during
+  regen dumps the regenerated energy into D_TVS_OUT, and regen always ends when the motors stop.
+
+### LM5060 fault
+
+- **Detection:** PWR_PGOOD (IO0) stays high while PWR_CUTOFF is low, beyond the soft-start window
+  (500 ms *(bench)*). That means the LM5060 has latched off on a V_DS fault.
+- **Response:** set flag `HW_FAULT` and the cutoff reason, and send event `HW_FAULT`.
+
+### Restore
+
+- **Clearing:** `RESTORE` pulses PWR_CUTOFF high, then low. That clears both a firmware cutoff and an
+  LM5060 latch.
+- **Low battery after a restore:** the low-battery logic starts again from its debounce. So a pack
+  that's still critical counts down again.
+
+### Lit switch LED (IO12)
+
+| Pattern | Meaning |
+|---|---|
+| Solid on | Normal (also unconfigured, so the switch never nags) |
+| Slow blink, 1 Hz | Low battery warning |
+| Fast blink, 4 Hz | Critical, countdown running |
+| Double blink every 2 s | Load cut off (any reason) or LM5060 fault |
+
+## Identity
+
+- **Circuit ID:** read IO7 once at boot. High (no jumper) means circuit 1, low (jumper on) means
+  circuit 2. Every message carries it:
+  - `battery_id` in BatteryInfo;
+  - `circuit_id` in CircuitStatus and the vendor messages;
+  - the circuit field of every serial line.
+- **DroneCAN node ID:** static, chosen so the two circuits never collide on a shared bus.
+  - With `CAN_NODE_ID` = 0 (the default), it's 60 + circuit ID, so 61 or 62.
+  - A droid with more than two boards sets `CAN_NODE_ID` explicitly (1–125).
+  - Dynamic node ID allocation could come later, with Amidala as the allocator.
+- **GetNodeInfo:**
+  - name `com.punderworks.droidpowersense`;
+  - hardware version 1.1;
+  - firmware version from the build;
+  - `unique_id` from the ESP32-C5 eFuse MAC.
+
+## Status flags
+
+A 16-bit field, the same on CAN and serial. It's the durable state: events are notifications, and a
+host that misses one catches up from these flags.
+
+| Bit | Flag | Meaning |
+|---|---|---|
+| 0 | `LOAD_ON` | PWR_PGOOD low and PWR_CUTOFF low |
+| 1 | `CUTOFF` | PWR_CUTOFF asserted |
+| 2 | `HW_FAULT` | LM5060 latched off |
+| 3 | `REGEN` | Current below the regen threshold |
+| 4 | `CUTOFF_PENDING_REGEN` | A non-emergency cutoff is waiting for regen to end |
+| 5 | `LOW_BATT_WARNING` | |
+| 6 | `LOW_BATT_CRITICAL` | Countdown running |
+| 7 | `UNCONFIGURED` | `BATT_PRESET` = 0 |
+| 8 | `SENSOR_FAULT` | INA237 not responding |
+| 9–11 | — | Reserved, 0 |
+| 12–15 | Cutoff reason | 0 none, 1 overcurrent, 2 low battery, 3 command, 4 LM5060 fault |
+
+## Events
+
+| Code | Name | Argument |
+|---|---|---|
+| 1 | `BOOT` | Reset reason |
+| 2 | `OVERCURRENT_CUTOFF` | Peak current, A |
+| 3 | `LOW_BATT_WARNING` | Percent |
+| 4 | `LOW_BATT_CRITICAL` | Countdown, s |
+| 5 | `LOW_BATT_RECOVERED` | Percent |
+| 6 | `LOW_BATT_CUTOFF` | Percent |
+| 7 | `COMMAND_CUTOFF` | 0 |
+| 8 | `CUTOFF_HELD_REGEN` | Cause (cutoff reason code) |
+| 9 | `HW_FAULT` | 0 |
+| 10 | `RESTORED` | Previous cutoff reason |
+| 11 | `PRESET_CHANGED` | New preset id |
+
+## Parameters
+
+Parameters are readable and writable over both DroneCAN `param.GetSet` and serial, under the same
+names.
+
+**Saving changes:** a change takes effect at once but is kept only after a save, following the
+DroneCAN convention:
+- DroneCAN: `param.ExecuteOpcode` SAVE;
+- serial: `SAVE`;
+- ERASE / `DEFAULTS` restores the defaults.
+
+| Name | Type | Default | Range | Meaning |
+|---|---|---|---|---|
+| `BATT_PRESET` | int | 0 | 0–5 | Battery preset id; 0 = unconfigured |
+| `BATT_CAPACITY_MAH` | int | 0 | 0–100000 | Pack capacity; 0 = unknown (no coulomb counting) |
+| `OC_LIMIT_A` | real | 40 | 5–60 | Overcurrent cutoff *(bench)* |
+| `LOWBATT_ACTION` | int | 1 | 0–1 | 0 = warn only, 1 = countdown then cutoff |
+| `LOWBATT_COUNTDOWN_S` | int | 30 | 5–120 | Countdown before a low-battery cutoff |
+| `CAN_NODE_ID` | int | 0 | 0–125 | 0 = 60 + circuit ID |
+| `CAN_FAST_RATE_HZ` | int | 20 | 0–50 | CircuitStatus rate; 0 = off |
+| `SERIAL_BAUD` | int | 115200 | 9600–1000000 | UART1 baud (115.2 kbps is good to 5 m; 1 Mbps to 1.5 m) |
+| `SERIAL_RATE_HZ` | int | 5 | 0–50 | Serial `S` line rate; 0 = off |
+
+## DroneCAN
+
+1 Mbps, CAN 2.0B, 29-bit IDs. Terminate the bus with J7 on the two end boards only.
+
+### Messages
+
+| ID | Type | Rate | Content |
+|---|---|---|---|
+| 341 | `uavcan.protocol.NodeStatus` | 1 Hz | `health`: OK, WARNING on low battery or unconfigured, ERROR on cutoff, fault or sensor fault. `vendor_specific_status_code` = status flags. |
+| 1092 | `uavcan.equipment.power.BatteryInfo` | 1 Hz | See below |
+| 1091 | `uavcan.equipment.power.CircuitStatus` | `CAN_FAST_RATE_HZ` | `circuit_id`, `voltage` = VOUT, `current`, `error_flags`: OVERCURRENT on an overcurrent cutoff, UNDERVOLTAGE while low battery is critical |
+| 20600 | `punderworks.power.Event` | On event | See vendor types |
+| 20601 | `punderworks.power.BoardStatus` | 1 Hz | See vendor types |
+
+**BatteryInfo fields:**
+- `voltage` and `current`: measured.
+- `temperature`: NaN. The board has no pack sensor; its own temperature is in BoardStatus.
+- `average_power_10sec`: measured.
+- `remaining_capacity_wh` and `full_charge_capacity_wh`: from the capacity, else NaN.
+- `hours_to_full_charge`: 0.
+- `status_flags`: IN_USE while the load is on; OVERLOAD after an overcurrent cutoff.
+- `state_of_health_pct`: 127 (unknown).
+- `state_of_charge_pct`: the reported percent, or 127 when unconfigured.
+- `battery_id`: circuit ID.
+- `model_instance_id`: 0.
+- `model_name`: the preset name.
+
+### Services served
+
+| ID | Type | Use |
+|---|---|---|
+| 1 | `uavcan.protocol.GetNodeInfo` | Identity (see *Identity*) |
+| 10 | `uavcan.protocol.param.ExecuteOpcode` | SAVE, ERASE |
+| 11 | `uavcan.protocol.param.GetSet` | Parameters by name or index, with default, min and max |
+| 5 | `uavcan.protocol.RestartNode` | Reboot |
+| 220 | `punderworks.power.Command` | Cutoff and restore |
+| 221 | `punderworks.power.GetBatteryPreset` | Preset catalog |
+
+### Vendor types
+
+IDs are taken from the vendor-specific ranges (messages 20000–20999, services 200–255), avoiding
+those used in the [DroneCAN DSDL repository](https://github.com/dronecan/DSDL). When implemented,
+these definitions become `.uavcan` files: the multi-frame transfer CRC needs each type's data type
+signature, which is computed from its DSDL text.
+
+```
+# 20600.Event.uavcan — single frame
+uint8 circuit_id
+uint8 event            # Events table
+uint16 argument
+
+# 20601.BoardStatus.uavcan — single frame
+uint8 circuit_id
+uint16 status_flags    # Status flags table
+uint8 preset_id
+int8 board_temp_c      # INA237 die temperature
+float16 vbat_adc       # IO6 battery voltage, valid with the load off
+
+# 220.Command.uavcan
+uint8 CUTOFF = 1
+uint8 RESTORE = 2
+uint8 command
+---
+uint8 RESULT_OK = 0
+uint8 RESULT_PENDING_REGEN = 1   # Accepted; fires when regen ends
+uint8 RESULT_REJECTED = 2        # Unknown command
+uint8 result
+uint16 status_flags
+
+# 221.GetBatteryPreset.uavcan
+uint8 index            # 0 .. count-1
+---
+uint8 index
+uint8 count            # Number of presets, excluding 0 (unconfigured)
+uint8 preset_id
+uint8 CHEM_LIION = 1
+uint8 CHEM_LIPO = 2
+uint8 CHEM_LIFEPO4 = 3
+uint8 chemistry
+uint8 cells
+float16 full_v
+float16 empty_v
+uint8[<=31] name       # Empty when index >= count
+```
+
+## Serial
+
+UART1, 8N1, `SERIAL_BAUD` (115200 by default), through the J8 header. One line per message,
+terminated with `\n`. A received `\r` is ignored.
+
+- **Board to host:** `$DPS,<type>,<fields...>*HH`. HH is an NMEA-style checksum: the XOR of every
+  byte between `$` and `*`, as two uppercase hex digits.
+- **Host to board:** commands as plain words. A trailing `*HH` is optional. If one is present it must
+  match, or the command is rejected with `ERR,<cmd>,CHECKSUM`.
+- **Formats:** fields are comma-separated, and names never contain commas. Voltages are in mV,
+  currents in mA, and flags in 4-digit hex.
+
+### Board to host
+
+| Line | When | Fields |
+|---|---|---|
+| `$DPS,S,<circuit>,<uptime_ms>,<vbat_mV>,<vout_mV>,<mA>,<soc\|->,<flags>` | `SERIAL_RATE_HZ` | Fast status |
+| `$DPS,B,<circuit>,<preset_id>,<preset_name>,<soc\|->,<rest_mV>,<capacity_mAh>,<used_mAh>,<r_mOhm>,<board_C>` | 1 Hz | Battery detail |
+| `$DPS,E,<circuit>,<uptime_ms>,<EVENT_NAME>,<argument>` | On event | Events table |
+| `$DPS,P,<index>,<count>,<id>,<chemistry>,<cells>,<full_mV>,<empty_mV>,<name>` | `PRESETS` reply | One line per preset |
+| `$DPS,PARAM,<name>,<value>,<default>,<min>,<max>` | `GET` / `PARAMS` reply | One line per parameter |
+| `$DPS,INFO,<circuit>,<node_id>,<fw_version>,<hw_version>,<unique_id>` | `INFO` reply | |
+| `$DPS,OK,<cmd>[,<detail>]` | After a command | `CUTOFF` may reply `OK,CUTOFF,PENDING_REGEN` |
+| `$DPS,ERR,<cmd>,<reason>` | After a command | `UNKNOWN`, `BAD_VALUE`, `CHECKSUM`, `RANGE` |
+
+`chemistry` is `LIION`, `LIPO` or `LIFEPO4`.
+
+### Host to board
+
+| Command | Effect |
+|---|---|
+| `INFO` | Identity |
+| `PRESETS` | Lists the preset catalog |
+| `PARAMS` | Lists every parameter |
+| `GET <name>` | One parameter |
+| `SET <name> <value>` | Sets a parameter (effective now; `SAVE` to keep). Replies with its `PARAM` line. |
+| `SAVE` | Saves parameters to flash |
+| `DEFAULTS` | Restores default parameters (then `SAVE`) |
+| `CUTOFF` | Non-emergency cutoff |
+| `RESTORE` | Clears a cutoff or LM5060 fault |
+| `REBOOT` | Restarts the board |
+
+## Configuration flow with Amidala
+
+The same flow works over CAN and serial.
+
+1. **Discover the boards.**
+   - CAN: listen for NodeStatus, then call GetNodeInfo and keep nodes named
+     `com.punderworks.droidpowersense`.
+   - Serial: send `INFO`.
+2. **Read the catalog.**
+   - CAN: call GetBatteryPreset with index 0, 1, … up to `count`.
+   - Serial: send `PRESETS`.
+3. **Show the user** each board, by circuit ID, with its current `BATT_PRESET` and capacity, and the
+   catalog to choose from.
+4. **Write the choice:** set `BATT_PRESET` (and `BATT_CAPACITY_MAH` if given), then save. DPS sends
+   `PRESET_CHANGED`.
+5. **Confirm** from the preset in BatteryInfo `model_name` and BoardStatus `preset_id`, or the serial
+   `B` line. Amidala shows it from then on and warns if a board reports `UNCONFIGURED`.
+
+## What Amidala needs
+
+- **CAN path (V2 and V2 Lite):** a TWAI driver on GPIO48 (TX) / GPIO38 (RX), plus a DroneCAN node
+  with its own static node ID. The node needs to:
+  - send NodeStatus;
+  - receive BatteryInfo, CircuitStatus and the vendor messages;
+  - be a client of GetNodeInfo, GetSet, ExecuteOpcode, Command and GetBatteryPreset.
+- **Serial path (V1, or V2 without CAN):** a parser for the lines above on one of its UARTs, at the
+  board's `SERIAL_BAUD`.
+- **Web UI:** a power page showing each circuit's voltage, current, percent, flags and events. It
+  also needs preset selection, capacity entry and a restore button.
+- **Response to events:**
+  - `LOW_BATT_CRITICAL`: stop the drive and park the dome before the countdown ends.
+  - `OVERCURRENT_CUTOFF` and `HW_FAULT`: surface them to the user.

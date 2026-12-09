@@ -56,8 +56,10 @@ Rust on the ESP32-C5. Each board reads its circuit ID (IO7 jumper) and tags all 
 
 **Read [docs/firmware-requirements.md](docs/firmware-requirements.md) first.** It lists what the
 hardware relies on firmware for (overcurrent cutoff via INA237 ALERT, no cutoff during regen, fault
-latch reset), the pin map, INA237 setup (address 0x40, its own register map, SHUNT_CAL), the antenna
-select on GPIO26, and the open policy decisions.
+latch reset), the pin map, INA237 setup (address 0x40, its own register map, SHUNT_CAL) and the antenna
+select on GPIO26. Then read [docs/firmware-design.md](docs/firmware-design.md): the battery presets
+and level estimation, the protection policies, and the DroneCAN and serial protocol shared with the
+Amidala host.
 
 **Test coverage**
 - All new logic gets unit tests that run on the host (`cargo test`) with no hardware.
