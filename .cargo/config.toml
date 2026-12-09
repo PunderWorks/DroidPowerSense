@@ -1,0 +1,13 @@
+# ESP32-C5: RISC-V, single core, no FPU.
+[target.riscv32imac-unknown-none-elf]
+runner = "espflash flash --monitor --chip esp32c5"
+rustflags = ["-C", "link-arg=-Tlinkall.x", "-C", "force-frame-pointers"]
+
+[alias]
+# Build or flash (and monitor) the firmware. Plain `cargo test` runs the host tests for dps-core.
+fw = "build -p dps-firmware --release --target riscv32imac-unknown-none-elf"
+flash = "run -p dps-firmware --release --target riscv32imac-unknown-none-elf"
+fw-clippy = "clippy -p dps-firmware --release --target riscv32imac-unknown-none-elf -- -D warnings"
+
+[env]
+ESP_LOG = "info"

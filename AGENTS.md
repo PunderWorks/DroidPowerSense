@@ -22,7 +22,9 @@ before changing the hardware, and add to it rather than re-deciding something al
   rerun).
 - `standoff/` — the printable 10 mm mounting standoff (Fusion `.f3d` source, with STEP/STL exported
   from it).
-- `src/` — firmware (Rust, ESP32-C5). Not started yet.
+- `src/` — firmware (Rust, ESP32-C5), a Cargo workspace rooted at the repo's `Cargo.toml`:
+  `src/core/` (`dps-core`, all logic, `no_std`, host-tested) and `src/firmware/` (`dps-firmware`,
+  the ESP32-C5 binary: thin peripheral adapters).
 
 ## Git workflow
 
@@ -50,7 +52,7 @@ KiCad schematics (there are none). Hardware work follows the `pcb-design` skill.
   changes only; firmware jobs (ESP32 build + unit tests) run only on firmware changes. The
   only required check on `main` should be `CI Result`; add any new job to its `needs` list.
 
-## Firmware (once it exists)
+## Firmware
 
 Rust on the ESP32-C5. Each board reads its circuit ID (IO7 jumper) and tags all telemetry with it.
 
@@ -61,6 +63,17 @@ select on GPIO26. Then read [docs/firmware-design.md](docs/firmware-design.md): 
 and level estimation, the protection policies, and the DroneCAN and serial protocol shared with the
 Amidala host.
 
+**Stack:** `esp-hal` 1.3 (`no_std`) with Embassy on `esp-rtos`, logging over the module's USB-C
+(USB-Serial-JTAG). The toolchain is pinned in `rust-toolchain.toml`, with the
+`riscv32imac-unknown-none-elf` target.
+
+**Commands** (aliases in `.cargo/config.toml`)
+- `cargo test`: host tests for `dps-core` (the default workspace member, so a plain `cargo` command
+  never builds the firmware for the host).
+- `cargo fw`: build the ESP32-C5 firmware. `cargo fw-clippy`: lint it.
+- `cargo flash`: build, flash over USB-C with `espflash` (`cargo install espflash --locked`), and
+  monitor the log.
+
 **Test coverage**
 - All new logic gets unit tests that run on the host (`cargo test`) with no hardware.
 - Keep hardware-touching code (TWAI/UART/I2C/ADC wrappers) thin; put framing, scaling and
@@ -68,5 +81,5 @@ Amidala host.
 - Every bug fix gets a regression test that would have caught it.
 
 **Build verification**
-- Verify the real ESP32-C5 firmware build locally before pushing. Fix a broken build before
+- Verify the real ESP32-C5 firmware build (`cargo fw`) locally before pushing. Fix a broken build before
   opening or merging a PR.

@@ -1,0 +1,14 @@
+//! Hardware-free DroidPowerSense logic.
+//!
+//! Everything the firmware decides lives here, as plain `no_std` code with no dependency on the
+//! ESP32-C5, so it is covered by host tests (`cargo test`). The firmware crate keeps only thin
+//! adapters that move bytes between this code and the peripherals.
+//!
+//! Design: [docs/firmware-design.md](../../../docs/firmware-design.md). Hardware facts:
+//! [docs/firmware-requirements.md](../../../docs/firmware-requirements.md).
+
+#![cfg_attr(not(test), no_std)]
+
+pub mod circuit;
+pub mod ina237;
+pub mod vbat;
