@@ -25,15 +25,17 @@ references point to the files in [PCB/datasheets/](../PCB/datasheets/).
      output TVS (D_TVS_OUT, SMBJ33CA) at 3.8–10.7× its rating (simulated at 5–30 A).
    - **Do:** detect regen as negative current on the INA237 and hold off a *non-emergency* cutoff
      until it stops.
-   - **Open decision:** an overcurrent cutoff (item 1) while regen is happening is an unresolved
-     conflict. Decide the policy before writing it.
+   - **Decided:** an overcurrent cutoff (item 1) fires at once. It can't collide with regen, because
+     SOVL alerts only on positive current. Only non-emergency cutoffs (low battery, commands) wait
+     for regen to end ([firmware-design.md](firmware-design.md#protection)).
 3. **Clearing a hardware fault latch.**
    - **Behaviour:** when the LM5060 trips on V_DS, it latches the FETs off "until either the EN pin,
      the UVLO pin, or the VIN pin is toggled low and then high" (LM5060 datasheet, TIMER pin
      description).
    - **Do:** clear it by pulsing PWR_CUTOFF high and then low, which pulls EN low and releases it. The
      output then soft-starts again (about 40–250 ms in simulation, longest at 32 V).
-   - **Policy:** decide when an automatic retry is allowed, if ever.
+   - **Decided:** no automatic retry. A latched fault clears only on a `RESTORE` command or a power
+     cycle of the remote switch ([firmware-design.md](firmware-design.md#protection)).
 
 ## Pin map (ESP32-C5-Zero-M)
 
@@ -95,8 +97,9 @@ GPIO26, 27 and 28 are strapping pins wired inside the module (module schematic);
   it against the ESP32-C5 ADC specification.
 - **Low-voltage cutoff:**
   - The LM5060 UVLO (about 7.5 V rising) is the hardware floor.
-  - Chemistry-specific cutoffs (12 V lead-acid, 18/20 V tool packs, 24 V LiPo / LiFePO4) are
-    firmware's job. Make them configurable per pack.
+  - Chemistry-specific cutoffs are firmware's job, set by the battery preset the user picks
+    ([firmware-design.md](firmware-design.md#battery-presets)). Lead-acid and 12 V packs aren't
+    supported.
 
 ### Load switch behaviour
 - Closing the remote switch powers the board. The LM5060 then turns the load on by itself, with a soft
@@ -108,7 +111,10 @@ GPIO26, 27 and 28 are strapping pins wired inside the module (module schematic);
 - The light is on whenever the board is on (pull-up on IO12). Drive IO12 low to turn it off or to
   blink it, for example on a fault, cutoff or low battery.
 
-### CAN FD
+### CAN
+- The bus runs classic CAN 2.0B (DroneCAN at 1 Mbps), not FD, to match Amidala's ESP32-S3
+  ([firmware-design.md](firmware-design.md#dronecan)). The C5 and the TCAN334G support FD, but the
+  bus doesn't use it.
 - TWAI on IO8 (TX) and IO9 (RX), through a TCAN334G that is held in normal mode by its internal
   pull-downs. There are no transceiver control pins.
 - J5 (CAN IN) and J6 (CAN OUT) are wired in parallel.
