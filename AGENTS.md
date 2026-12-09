@@ -20,6 +20,8 @@ before changing the hardware, and add to it rather than re-deciding something al
   (90 × 66 mm) are the earlier generators, kept for their helpers. `scripts/stitch_gnd.py` adds GND
   stitching and decoupling-cap ground vias (KiCad's Python; refill zones before and after; safe to
   rerun).
+- `standoff/` — the printable 10 mm mounting standoff (Fusion `.f3d` source, with STEP/STL exported
+  from it).
 - `src/` — firmware (Rust, ESP32-C5). Not started yet.
 
 ## Git workflow
