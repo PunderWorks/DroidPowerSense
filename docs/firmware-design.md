@@ -17,6 +17,10 @@ Values marked *(bench)* are starting points to confirm on a real board and pack.
 - **The user picks the battery preset in Amidala.** DPS doesn't guess the battery from its voltage:
   pack voltage ranges overlap (a 20 V reading is about 70 % on a 5S tool pack and nearly empty on a
   6S LiPo), and a wrong guess sets the wrong low-voltage cutoff.
+- **An unconfigured board still stops a deep discharge.** It uses the lowest preset's load floor,
+  14.5 V (5S Li-ion), for every pack. That's within every preset's limits, so it never cuts off a
+  healthy pack, but on a 6S–8S pack it comes well past empty. It's a backstop, not a substitute
+  for setting the preset.
 - **DPS owns the preset list.** Amidala reads the catalog from the board, so a new preset needs only
   a DPS firmware update.
 - **CAN:** DroneCAN on CAN 2.0B at 1 Mbps. Not CAN FD: Amidala's ESP32-S3 has classic CAN only.
@@ -106,7 +110,8 @@ before filtering.
    - The first reading primes the filter.
 
 With preset 0 (unconfigured), the state of charge is reported as unknown (127 in DroneCAN, `-` on
-serial), and no low-battery action is taken.
+serial). There's no warning or percent-based critical; only the unconfigured load floor applies
+(see *Low battery*).
 
 ## Protection
 
@@ -151,6 +156,10 @@ Thresholds are on the smoothed percent, as in Snips. Each follows the Snips rule
 **Load floor:** the raw measured voltage below the preset's load floor for 2 s also goes straight to
 Critical. This guards against an R estimate that's too high making the corrected voltage look
 healthier than it is.
+
+**Unconfigured:** with no preset there's no percent, so only the load floor applies, at 14.5 V (the
+lowest preset's floor). Below it for 2 s goes to Critical and the countdown, as above. The countdown
+is cancelled once the raw voltage is back 1 V above the floor. The events carry percent 0.
 
 **Settings:**
 - `LOWBATT_ACTION` = 0 gives warnings and events only, with no cutoff.

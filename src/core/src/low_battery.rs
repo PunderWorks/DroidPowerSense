@@ -68,6 +68,9 @@ impl LowBatteryMonitor {
     pub const RECOVERY_PERCENT: u8 = 7;
     pub const CRITICAL_DEBOUNCE_MS: u64 = 5_000;
     pub const FLOOR_DEBOUNCE_MS: u64 = 2_000;
+    /// Unconfigured, a countdown is cancelled once the raw voltage is this far above the floor,
+    /// standing in for the percent hysteresis.
+    pub const UNCONFIGURED_RECOVERY_MV: u32 = 1_000;
 
     pub fn new(config: Config) -> Self {
         Self {
@@ -97,10 +100,11 @@ impl LowBatteryMonitor {
 
     /// Call each time a new battery estimate is ready.
     ///
-    /// - `percent`: the reported percent, `None` when unconfigured (the monitor then stays
-    ///   normal and never asks for a cutoff).
+    /// - `percent`: the reported percent, `None` when unconfigured. Then only the floor applies:
+    ///   there is no warning, and a countdown recovers once `raw_mv` is
+    ///   [`Self::UNCONFIGURED_RECOVERY_MV`] above the floor.
     /// - `raw_mv`: the measured pack voltage under load, before sag correction.
-    /// - `floor_mv`: the preset's load floor.
+    /// - `floor_mv`: the preset's load floor, or [`crate::preset::UNCONFIGURED_LOAD_FLOOR_MV`].
     pub fn update(
         &mut self,
         now_ms: u64,
@@ -108,14 +112,9 @@ impl LowBatteryMonitor {
         raw_mv: u32,
         floor_mv: u32,
     ) -> Option<Output> {
-        let Some(percent) = percent else {
-            self.reset();
-            return None;
-        };
-
         let below_critical = held_for(
             &mut self.below_critical_since_ms,
-            percent <= Self::CRITICAL_PERCENT,
+            percent.is_some_and(|p| p <= Self::CRITICAL_PERCENT),
             now_ms,
             Self::CRITICAL_DEBOUNCE_MS,
         );
@@ -148,35 +147,50 @@ impl LowBatteryMonitor {
                 };
                 event(Event::LowBattCritical { countdown_s })
             }
-            State::Normal if percent <= Self::WARNING_PERCENT => {
+            State::Normal if percent.is_some_and(|p| p <= Self::WARNING_PERCENT) => {
                 self.state = State::Warning;
-                event(Event::LowBattWarning { percent })
+                event(Event::LowBattWarning {
+                    percent: percent.unwrap_or(0),
+                })
             }
-            State::Warning if percent >= Self::WARNING_CLEAR_PERCENT => {
+            State::Warning if percent.is_none_or(|p| p >= Self::WARNING_CLEAR_PERCENT) => {
                 self.state = State::Normal;
                 None
             }
-            State::Critical { .. } if percent >= Self::RECOVERY_PERCENT && raw_mv >= floor_mv => {
-                self.state = if percent <= Self::WARNING_PERCENT {
+            State::Critical { .. } if recovered(percent, raw_mv, floor_mv) => {
+                self.state = if percent.is_some_and(|p| p <= Self::WARNING_PERCENT) {
                     State::Warning
                 } else {
                     State::Normal
                 };
                 self.below_critical_since_ms = None;
                 self.below_floor_since_ms = None;
-                event(Event::LowBattRecovered { percent })
+                event(Event::LowBattRecovered {
+                    percent: percent.unwrap_or(0),
+                })
             }
             State::Critical {
                 deadline_ms: Some(deadline),
             } if now_ms >= deadline => {
                 self.state = State::CutOff;
                 Some(Output {
-                    event: Event::LowBattCutoff { percent },
+                    event: Event::LowBattCutoff {
+                        percent: percent.unwrap_or(0),
+                    },
                     request_cutoff: true,
                 })
             }
             _ => None,
         }
+    }
+}
+
+/// Whether a countdown should be cancelled. With a preset, the percent must be back up and the
+/// raw voltage above the floor; unconfigured, the raw voltage must clear the floor by a margin.
+fn recovered(percent: Option<u8>, raw_mv: u32, floor_mv: u32) -> bool {
+    match percent {
+        Some(p) => p >= LowBatteryMonitor::RECOVERY_PERCENT && raw_mv >= floor_mv,
+        None => raw_mv >= floor_mv + LowBatteryMonitor::UNCONFIGURED_RECOVERY_MV,
     }
 }
 
@@ -318,12 +332,68 @@ mod tests {
         assert_eq!(m.state(), State::Normal);
     }
 
+    /// Feeds an unconfigured board `raw_mv` once a second from `from_s` to `to_s`.
+    fn run_unconfigured(
+        m: &mut LowBatteryMonitor,
+        from_s: u64,
+        to_s: u64,
+        raw_mv: u32,
+    ) -> Vec<Output> {
+        (from_s..=to_s)
+            .filter_map(|s| m.update(s * 1_000, None, raw_mv, FLOOR))
+            .collect()
+    }
+
     #[test]
-    fn unconfigured_does_nothing() {
+    fn unconfigured_above_the_floor_does_nothing() {
         let mut m = monitor();
-        for s in 0..100 {
-            assert_eq!(m.update(s * 1_000, None, 0, FLOOR), None);
-        }
+        assert!(run_unconfigured(&mut m, 0, 100, FLOOR).is_empty());
+        assert_eq!(m.state(), State::Normal);
+    }
+
+    #[test]
+    fn unconfigured_below_the_floor_counts_down_and_cuts_off() {
+        let mut m = monitor();
+        assert!(run_unconfigured(&mut m, 0, 1, FLOOR - 1).is_empty());
+        let out = run_unconfigured(&mut m, 2, 2, FLOOR - 1);
+        assert_eq!(out[0].event, Event::LowBattCritical { countdown_s: 30 });
+        assert!(run_unconfigured(&mut m, 3, 31, FLOOR - 1).is_empty());
+        let out = run_unconfigured(&mut m, 32, 32, FLOOR - 1);
+        assert_eq!(out[0].event, Event::LowBattCutoff { percent: 0 });
+        assert!(out[0].request_cutoff);
+        assert_eq!(m.state(), State::CutOff);
+    }
+
+    #[test]
+    fn unconfigured_recovers_only_clear_of_the_floor() {
+        let mut m = monitor();
+        run_unconfigured(&mut m, 0, 2, FLOOR - 1);
+        let recovery = FLOOR + LowBatteryMonitor::UNCONFIGURED_RECOVERY_MV;
+        assert!(run_unconfigured(&mut m, 3, 5, recovery - 1).is_empty());
+        assert!(matches!(m.state(), State::Critical { .. }));
+        let out = run_unconfigured(&mut m, 6, 6, recovery);
+        assert_eq!(out[0].event, Event::LowBattRecovered { percent: 0 });
+        assert_eq!(m.state(), State::Normal);
+    }
+
+    #[test]
+    fn unconfigured_warn_only_never_requests_a_cutoff() {
+        let mut m = LowBatteryMonitor::new(Config {
+            cutoff: false,
+            countdown_s: 30,
+        });
+        let out = run_unconfigured(&mut m, 0, 100, FLOOR - 1);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].event, Event::LowBattCritical { countdown_s: 0 });
+        assert!(!out[0].request_cutoff);
+    }
+
+    #[test]
+    fn a_warning_clears_when_the_preset_is_removed() {
+        let mut m = monitor();
+        run(&mut m, 0, 0, 10);
+        assert_eq!(m.state(), State::Warning);
+        run_unconfigured(&mut m, 1, 1, FLOOR);
         assert_eq!(m.state(), State::Normal);
     }
 

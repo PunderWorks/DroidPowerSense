@@ -175,6 +175,11 @@ pub const PRESETS: [Preset; 5] = [
     },
 ];
 
+/// The load floor an unconfigured board uses: the lowest preset's (5S Li-ion, 14.5 V). The cell
+/// count is unknown, so this only stops a deep discharge; on a 6S–8S pack it comes late. Below
+/// every preset's floor, so it never cuts off a pack that's within its own limits.
+pub const UNCONFIGURED_LOAD_FLOOR_MV: u32 = 14_500;
+
 /// The preset with this `BATT_PRESET` id, or `None` for 0 (unconfigured) or an unknown id.
 pub fn by_id(id: u8) -> Option<&'static Preset> {
     PRESETS.iter().find(|preset| preset.id == id)
@@ -268,6 +273,12 @@ mod tests {
             }
             assert!(chemistry.load_floor_cell_mv() < chemistry.empty_cell_mv());
         }
+    }
+
+    #[test]
+    fn unconfigured_floor_is_the_lowest_preset_floor() {
+        let lowest = PRESETS.iter().map(Preset::load_floor_mv).min().unwrap();
+        assert_eq!(UNCONFIGURED_LOAD_FLOOR_MV, lowest);
     }
 
     #[test]
