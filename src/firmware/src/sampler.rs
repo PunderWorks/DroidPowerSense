@@ -13,6 +13,7 @@ use log::{error, info, warn};
 use crate::cutoff;
 use crate::ina::Ina237;
 use crate::shared::{self, OC_LIMIT_MA};
+use crate::watchdog;
 
 /// The INA237 makes a new reading about every 26 ms (Settings::BOARD).
 const PERIOD: Duration = Duration::from_millis(20);
@@ -70,6 +71,7 @@ impl Sampler {
     }
 
     fn tick(&mut self) {
+        watchdog::beat(watchdog::Task::Sampler);
         let ina = self.read_ina();
         let m = Measurements {
             now_ms: shared::now_ms(),
@@ -83,7 +85,7 @@ impl Sampler {
             let overcurrent =
                 cutoff::take_tripped().then(|| c.on_overcurrent(ina.map_or(0, |r| r.current_ma)));
             let events = c.on_sample(&m);
-            cutoff::drive(c.cutoff_output());
+            cutoff::apply(c);
             (overcurrent, events)
         });
         if let Some(e) = overcurrent {

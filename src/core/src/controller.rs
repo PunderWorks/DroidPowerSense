@@ -11,6 +11,7 @@ use crate::dronecan::board;
 use crate::dronecan::types::power::{BatteryInfo, CircuitStatus};
 use crate::dronecan::types::protocol::NodeStatus;
 use crate::dronecan::types::punderworks::BoardStatus;
+use crate::latch::Latched;
 use crate::low_battery::LowBatteryMonitor;
 use crate::params::{ParamId, Params};
 use crate::preset::Preset;
@@ -187,6 +188,18 @@ impl Controller {
     /// The level to drive on PWR_CUTOFF: true = high = load off.
     pub fn cutoff_output(&self) -> bool {
         self.cutoff.cutoff_output()
+    }
+
+    /// The cutoff state to keep across a reset. Store it whenever [`Controller::cutoff_output`]
+    /// may have changed.
+    pub fn latched(&self) -> Latched {
+        self.cutoff.latched()
+    }
+
+    /// At boot, after a reset that wasn't a power cycle: carries on with the cutoff the board had.
+    /// The low-battery monitor starts again, so a pack still low counts down again.
+    pub fn resume(&mut self, latched: &Latched) {
+        self.cutoff.resume(latched);
     }
 
     /// Processes one round of measurements.
@@ -568,6 +581,37 @@ mod tests {
         assert!(c.flags().cutoff_pending_regen);
         run(&mut c, 30_050, 31_000, |t| load_on(t, 19_300, 500));
         assert!(c.cutoff_output());
+    }
+
+    #[test]
+    fn a_low_battery_cutoff_survives_a_reset() {
+        let mut p = params(FLEX);
+        p.set(ParamId::LowbattCountdownS, Value::Int(5)).unwrap();
+        let mut c = Controller::new(CircuitId::One, p, 0);
+        run(&mut c, 0, 30_000, |t| load_on(t, 19_300, 500));
+        assert!(c.cutoff_output());
+        let latched = c.latched();
+
+        // The board resets: a new controller, resumed from the latch.
+        let mut after = Controller::new(CircuitId::One, p, 0);
+        after.resume(&latched);
+        assert!(after.cutoff_output());
+        assert_eq!(after.flags().cutoff_reason, CutoffReason::LowBattery);
+        let events = run(&mut after, 0, 5_000, |t| Measurements {
+            now_ms: t,
+            ina: ina(0, 0),
+            vbat_pin_mv: Some(1_750),
+            pgood_high: true,
+        });
+        assert!(after.cutoff_output(), "stays off until RESTORE: {events:?}");
+        let restored = after.restore(5_000);
+        assert_eq!(
+            restored.iter().collect::<Vec<_>>(),
+            [Event::Restored {
+                previous: CutoffReason::LowBattery
+            }]
+        );
+        assert!(!after.cutoff_output());
     }
 
     #[test]

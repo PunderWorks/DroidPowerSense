@@ -9,16 +9,26 @@
 //!
 //! Until the sampler has recorded it, [`drive`] refuses to turn the load back on, so a sample
 //! taken just before the alert can't undo the cutoff. It also refuses while ALERT is low.
+//!
+//! **Across a reset** (watchdog, panic, brownout, `REBOOT`), the cutoff stands until `RESTORE` or a
+//! power cycle of the remote switch:
+//! - while the load is off, the IO1 pad is held high, so it stays high through the reset and the
+//!   boot instead of falling to the pull-down's level;
+//! - the controller's cutoff state is kept in RTC memory ([`dps_core::latch`]), and restored at
+//!   boot.
 
 use core::cell::RefCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use critical_section::Mutex;
+use dps_core::controller::Controller;
+use dps_core::latch::{self, Latched};
+use dps_core::status::CutoffReason;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use esp_hal::gpio::{Event, Input, Io, Level, Output};
-use esp_hal::handler;
 use esp_hal::peripherals::{ETM, GPIO_SD, PCR};
+use esp_hal::{handler, ram};
 
 static PINS: Mutex<RefCell<Option<Pins>>> = Mutex::new(RefCell::new(None));
 
@@ -26,7 +36,23 @@ static PINS: Mutex<RefCell<Option<Pins>>> = Mutex::new(RefCell::new(None));
 static TRIPPED: AtomicBool = AtomicBool::new(false);
 
 /// Set while RESTORE pulses PWR_CUTOFF high.
-static HOLD_HIGH: AtomicBool = AtomicBool::new(false);
+static PULSING: AtomicBool = AtomicBool::new(false);
+
+/// The encoded [`Latched`] state. RTC memory keeps it across every reset but a power-on one.
+#[ram(unstable(rtc_fast, persistent))]
+static mut LATCH: [u8; latch::SIZE] = [0; latch::SIZE];
+
+/// The cutoff state to resume at boot. Call once, before anything stores a new one.
+pub fn latched_at_boot(power_on: bool) -> Latched {
+    // SAFETY: read once at boot, before any task or interrupt that writes it exists.
+    let record = unsafe { core::ptr::addr_of!(LATCH).read_volatile() };
+    latch::after_reset(&record, power_on)
+}
+
+fn store(latched: &Latched) {
+    // SAFETY: always called inside a critical section, so writers never overlap.
+    unsafe { core::ptr::addr_of_mut!(LATCH).write_volatile(latch::encode(latched)) };
+}
 
 /// Wakes the sampler when the alert fires.
 pub static ALERT: Signal<CriticalSectionRawMutex, ()> = Signal::new();
@@ -118,7 +144,11 @@ fn on_gpio_interrupt() {
 }
 
 fn trip(pins: &mut Pins) {
-    pins.cutoff.set_high();
+    set(pins, true);
+    store(&Latched {
+        cutoff: Some(CutoffReason::Overcurrent),
+        pending: None,
+    });
     TRIPPED.store(true, Ordering::Release);
     ALERT.signal(());
 }
@@ -141,9 +171,30 @@ pub fn take_tripped() -> bool {
     TRIPPED.swap(false, Ordering::AcqRel)
 }
 
-/// Keeps PWR_CUTOFF high, whatever [`drive`] is asked, while `hold` is true.
-pub fn hold_high(hold: bool) {
-    HOLD_HIGH.store(hold, Ordering::Release);
+/// Keeps PWR_CUTOFF high, whatever [`drive`] is asked, while `pulsing` is true.
+pub fn pulse(pulsing: bool) {
+    PULSING.store(pulsing, Ordering::Release);
+}
+
+/// Drives PWR_CUTOFF as the controller says and keeps its cutoff state for after a reset. Call
+/// whenever the controller's cutoff may have changed.
+pub fn apply(c: &Controller) {
+    critical_section::with(|_| {
+        drive(c.cutoff_output());
+        let mut latched = c.latched();
+        if TRIPPED.load(Ordering::Acquire) {
+            // The interrupt has cut the load off, and the sampler hasn't recorded it yet.
+            latched.cutoff = Some(CutoffReason::Overcurrent);
+        }
+        store(&latched);
+    });
+}
+
+/// Sets the level, holding the pad while it is high so the load stays off through a reset. A held
+/// pad ignores the driver: the level is set first, then the hold taken or released.
+fn set(pins: &mut Pins, cutoff: bool) {
+    pins.cutoff.set_level(Level::from(cutoff));
+    pins.cutoff.set_pad_hold(cutoff);
 }
 
 /// Drives PWR_CUTOFF: true = high = load off. Won't drive it low while ALERT is low, while an
@@ -154,13 +205,13 @@ pub fn hold_high(hold: bool) {
 pub fn drive(cutoff: bool) {
     critical_section::with(|cs| {
         if let Some(pins) = PINS.borrow_ref_mut(cs).as_mut() {
-            let hold = TRIPPED.load(Ordering::Acquire)
-                || HOLD_HIGH.load(Ordering::Acquire)
+            let keep_off = TRIPPED.load(Ordering::Acquire)
+                || PULSING.load(Ordering::Acquire)
                 || pins.alert.is_low();
-            if !cutoff && hold {
+            if !cutoff && keep_off {
                 return;
             }
-            pins.cutoff.set_level(Level::from(cutoff));
+            set(pins, cutoff);
         }
     });
 }

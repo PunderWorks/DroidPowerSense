@@ -458,6 +458,10 @@ stackup bom PCB/stackup/board.kdl --locked -o PCB/production/bom/DroidPowerSense
    On a scope, INA_ALERT falling to PWR_CUTOFF rising should take microseconds (the ETM path, no
    CPU). Repeat during a `SAVE`: the cutoff should be just as fast, with the `OVERCURRENT_CUTOFF`
    event following once the flash write ends.
+6b. Cutoff across a reset: cut the load off with `CUTOFF`, then send `REBOOT`. On a scope,
+   PWR_CUTOFF should stay high through the reset and boot (the IO1 pad hold), and the board should
+   come back reporting the cutoff with reason 3 (command). Then cycle the remote switch: the load
+   should come back on. Repeat with an overcurrent cutoff.
 7. CAN: exchange classic CAN 2.0B frames at 1 Mbit/s with a known node; 60 Ω across the bus with both ends terminated.
 8. UART loopback at the 3.3 V and 5 V J_VIO settings.
 9. Comms grounds: continuity from J5.1, J6.1 and J8.1 to GND (a few ohms through the PTCs), and

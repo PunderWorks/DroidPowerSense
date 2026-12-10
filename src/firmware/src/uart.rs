@@ -14,6 +14,7 @@ use log::{error, warn};
 use static_cell::StaticCell;
 
 use crate::shared::{self, EventSubscriber, SERIAL_BAUD};
+use crate::watchdog;
 
 /// The transmit half, shared by the receive task (replies) and the transmit task.
 pub type Tx = Mutex<NoopRawMutex, UartTx<'static, Async>>;
@@ -181,6 +182,7 @@ pub async fn tx(tx: &'static Tx, mut events: EventSubscriber) {
     let mut battery = Periodic::new();
     let mut line = [0u8; MAX_LINE];
     loop {
+        watchdog::beat(watchdog::Task::SerialTx);
         let rate = shared::with(|c| c.params().serial_rate_hz);
         let deadline = [status.deadline(rate), battery.deadline(1)]
             .into_iter()
