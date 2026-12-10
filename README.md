@@ -172,3 +172,16 @@ python3 scripts/spice/test_soa.py             # SOA checker unit tests
   (Amass) and the ESP32-C5-Zero-M module (Waveshare) come from their own channels.
 - **Hand assembly:** the connectors, jumpers, module sockets and module are through-hole and
   hand-soldered; the placement file lists only the 69 surface-mount parts.
+
+## License
+
+This project is released under the [GNU General Public License v2](LICENSE), the same as
+[Amidala](https://github.com/PunderWorks/Amidala). You are free to use, modify and distribute it,
+including your own modifications, as long as you share the source of any distributed derivatives
+under the same license.
+
+Third-party files keep their own terms:
+- the manufacturer datasheets in [`PCB/datasheets/`](PCB/datasheets/);
+- the vendor 3D models in [`PCB/libraries/3dmodels/`](PCB/libraries/3dmodels/README.md);
+- the standard DroneCAN definitions used as test fixtures in
+  [`src/core/tests/fixtures/dsdl/`](src/core/tests/fixtures/dsdl/LICENSE) (MIT).
