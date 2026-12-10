@@ -14,6 +14,7 @@ pub mod board;
 pub mod crc;
 pub mod float16;
 pub mod frame;
+pub mod param;
 pub mod rx;
 pub mod tx;
 pub mod types;
