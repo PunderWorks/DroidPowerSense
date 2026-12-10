@@ -20,9 +20,9 @@ references point to the files in [PCB/datasheets/](../PCB/datasheets/).
    - **Backup:** a mandatory 30–50 A fuse in the battery lead, upstream of the board, clears dead
      shorts.
    - **Bench:** confirm the cutoff time on the first board (PCB README bench step 6a).
-   - **Done in firmware:** the IO4 interrupt drives IO1 high directly. One gap remains: during a
-     flash write (saving parameters) the handler waits until the write ends
-     ([firmware-design.md](firmware-design.md#overcurrent-emergency)).
+   - **Done in firmware:** an ETM channel links IO4's falling edge to setting IO1 high in hardware,
+     with no CPU involved, even during a flash write. The IO4 interrupt also drives IO1 high and
+     records the cutoff ([firmware-design.md](firmware-design.md#overcurrent-emergency)).
 2. **Never assert PWR_CUTOFF while the motors are regenerating.**
    - **Why:** with the switch off, regenerated current can't return to the battery. It dumps into the
      output TVS (D_TVS_OUT, SMBJ33CA) at 3.8–10.7× its rating (simulated at 5–30 A).
