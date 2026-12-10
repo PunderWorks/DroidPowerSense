@@ -265,11 +265,14 @@ DroneCAN convention:
 - `voltage` and `current`: measured.
 - `temperature`: NaN. The board has no pack sensor; its own temperature is in BoardStatus.
 - `average_power_10sec`: measured.
-- `remaining_capacity_wh` and `full_charge_capacity_wh`: from the capacity, else NaN.
+- `full_charge_capacity_wh`: the capacity times the preset's mid-curve pack voltage (halfway
+  between full and empty, about the nominal voltage), or NaN with no capacity or preset.
+- `remaining_capacity_wh`: that times the reported percent, else NaN.
 - `hours_to_full_charge`: 0.
 - `status_flags`: IN_USE while the load is on; OVERLOAD after an overcurrent cutoff.
 - `state_of_health_pct`: 127 (unknown).
 - `state_of_charge_pct`: the reported percent, or 127 when unconfigured.
+- `state_of_charge_pct_stdev`: 5, a rough figure for the rest-voltage estimate.
 - `battery_id`: circuit ID.
 - `model_instance_id`: 0.
 - `model_name`: the preset name.
@@ -288,17 +291,31 @@ DroneCAN convention:
 ### Vendor types
 
 IDs are taken from the vendor-specific ranges (messages 20000–20999, services 200–255), avoiding
-those used in the [DroneCAN DSDL repository](https://github.com/dronecan/DSDL). When implemented,
-these definitions become `.uavcan` files: the multi-frame transfer CRC needs each type's data type
-signature, which is computed from its DSDL text.
+those used in the [DroneCAN DSDL repository](https://github.com/dronecan/DSDL).
+
+The definitions are in [`dsdl/punderworks/power/`](../dsdl/punderworks/power/), the source of truth
+for both sides: Amidala generates its code from them with `dronecan_dsdlc`. The multi-frame
+transfer CRC is seeded with each type's data type signature, which is computed from its DSDL text,
+so a receiver with a different definition drops every multi-frame transfer of that type.
+`src/core/tests/dsdl_signatures.rs` recomputes the signatures from the `.uavcan` files on every
+test run, so the firmware's constants can't drift from them.
+
+| ID | Type | Signature | Frames |
+|---|---|---|---|
+| 20600 | `punderworks.power.Event` | `0x50A52C45A5503BD1` | 1 |
+| 20601 | `punderworks.power.BoardStatus` | `0x1B0A60DB071677B7` | 1 |
+| 220 | `punderworks.power.Command` | `0x53372AA63BFFA665` | 1 each way |
+| 221 | `punderworks.power.GetBatteryPreset` | `0xEED447E0DF4DCAB3` | Request 1, response up to 6 |
+
+In summary (the files have the comments):
 
 ```
-# 20600.Event.uavcan — single frame
+# 20600.Event.uavcan
 uint8 circuit_id
 uint8 event            # Events table
 uint16 argument
 
-# 20601.BoardStatus.uavcan — single frame
+# 20601.BoardStatus.uavcan
 uint8 circuit_id
 uint16 status_flags    # Status flags table
 uint8 preset_id

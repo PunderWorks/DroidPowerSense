@@ -1,0 +1,23 @@
+#
+# Read the board's battery preset catalog, one entry per call. Ask for index 0 first: the
+# response's count says how many there are. Select one by setting the BATT_PRESET parameter to
+# its preset_id.
+#
+
+uint8 index             # 0 .. count-1
+
+---
+
+uint8 index
+uint8 count             # Number of presets, excluding 0 (unconfigured)
+uint8 preset_id         # Value for the BATT_PRESET parameter
+
+uint8 CHEM_LIION = 1
+uint8 CHEM_LIPO = 2
+uint8 CHEM_LIFEPO4 = 3
+uint8 chemistry
+
+uint8 cells             # Cells in series
+float16 full_v          # Pack voltage read as 100 % [Volt]
+float16 empty_v         # Pack voltage read as 0 % [Volt]
+uint8[<=31] name        # Empty when index >= count

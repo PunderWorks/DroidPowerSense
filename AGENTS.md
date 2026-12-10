@@ -20,6 +20,9 @@ before changing the hardware, and add to it rather than re-deciding something al
   (90 × 66 mm) are the earlier generators, kept for their helpers. `scripts/stitch_gnd.py` adds GND
   stitching and decoupling-cap ground vias (KiCad's Python; refill zones before and after; safe to
   rerun).
+- `dsdl/punderworks/` — the DroneCAN vendor types (`.uavcan`), shared with Amidala. Changing one
+  changes its data type signature: update the constant in `src/core/src/dronecan/types/` (the
+  `dsdl_signatures` test prints the new value) and tell the Amidala side to regenerate.
 - `standoff/` — the printable 10 mm mounting standoff (Fusion `.f3d` source, with STEP/STL exported
   from it).
 - `src/` — firmware (Rust, ESP32-C5), a Cargo workspace rooted at the repo's `Cargo.toml`:

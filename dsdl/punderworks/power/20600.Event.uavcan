@@ -1,0 +1,11 @@
+#
+# A DroidPowerSense event: something happened that a host should react to now. The durable
+# state is in the status flags (NodeStatus, BoardStatus), so a host that misses an event catches
+# up from those.
+#
+# Codes and arguments: docs/firmware-design.md, "Events".
+#
+
+uint8 circuit_id        # 1 or 2, from the IO7 jumper
+uint8 event             # Event code
+uint16 argument         # Meaning depends on the event
