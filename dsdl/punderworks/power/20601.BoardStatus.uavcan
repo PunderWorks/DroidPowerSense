@@ -1,0 +1,10 @@
+#
+# DroidPowerSense board state, published at 1 Hz. Battery voltage, current and charge are in
+# uavcan.equipment.power.BatteryInfo; this carries what that message has no field for.
+#
+
+uint8 circuit_id        # 1 or 2, from the IO7 jumper
+uint16 status_flags     # docs/firmware-design.md, "Status flags"
+uint8 preset_id         # Battery preset; 0 = unconfigured
+int8 board_temp_c       # INA237 die temperature [Celsius]
+float16 vbat_adc        # Battery voltage from the IO6 divider [Volt]; valid with the load off

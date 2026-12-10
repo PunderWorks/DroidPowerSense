@@ -11,6 +11,7 @@
 
 pub mod battery;
 pub mod circuit;
+pub mod dronecan;
 pub mod ina237;
 pub mod low_battery;
 pub mod preset;

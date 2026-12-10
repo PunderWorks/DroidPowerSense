@@ -1,0 +1,18 @@
+#
+# Switch the load off or back on.
+#
+# CUTOFF waits for regen to end (RESULT_PENDING_REGEN) rather than opening the switch while a
+# motor is feeding current back. RESTORE clears a cutoff and any latched fault.
+#
+
+uint8 CUTOFF = 1
+uint8 RESTORE = 2
+uint8 command
+
+---
+
+uint8 RESULT_OK = 0
+uint8 RESULT_PENDING_REGEN = 1   # Accepted; the cutoff fires when regen ends
+uint8 RESULT_REJECTED = 2        # Unknown command
+uint8 result
+uint16 status_flags              # After the command was applied
