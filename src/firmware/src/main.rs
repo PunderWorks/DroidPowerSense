@@ -1,65 +1,116 @@
 //! DroidPowerSense firmware, ESP32-C5.
 //!
-//! Bring-up stage: initialise the board's peripherals and log what they read, once a second, over
-//! the module's USB-C (USB-Serial-JTAG). Run it with `cargo flash`.
+//! Brings up the peripherals and runs the tasks around `dps_core::controller::Controller`:
 //!
-//! Not yet implemented: overcurrent cutoff, battery level, CAN and serial. The INA237 alert is
-//! armed and its state is logged, but nothing acts on it yet. The LM5060 still switches the load
-//! on by itself, as it does with no firmware at all.
+//! - [`sampler`]: INA237, battery ADC and PWR_PGOOD every 20 ms; drives PWR_CUTOFF; the switch
+//!   LED.
+//! - [`cutoff`]: the INA237 ALERT interrupt, which cuts the load off at once on overcurrent.
+//! - [`uart`]: the serial protocol on J8.
+//! - [`can`]: DroneCAN at 1 Mbps.
+//! - [`storage`]: the parameters in flash.
+//!
+//! Logs go to the module's USB-C (USB-Serial-JTAG). Run it with `cargo flash`.
 
 #![no_std]
 #![no_main]
 
+mod can;
+mod cutoff;
 mod ina;
+mod sampler;
+mod shared;
+mod storage;
+mod uart;
 
-use dps_core::{circuit::CircuitId, ina237::Settings, vbat};
+use core::sync::atomic::Ordering;
+
+use dps_core::circuit::CircuitId;
+use dps_core::controller::Controller;
+use dps_core::ina237::Settings;
+use dps_core::status::Event;
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 use esp_backtrace as _;
-use esp_hal::{
-    analog::adc::{Adc, AdcCalCurve, AdcConfig, Attenuation, Error as AdcError},
-    gpio::{Input, InputConfig, Level, Output, OutputConfig},
-    i2c::master::{Config as I2cConfig, I2c},
-    peripherals::ADC1,
-    time::Rate,
-    timer::timg::TimerGroup,
-};
+use esp_hal::Async;
+use esp_hal::analog::adc::{Adc, AdcCalCurve, AdcConfig, Attenuation, Error as AdcError};
+use esp_hal::canfd::{CanFd, Config as CanConfig, Timing};
+use esp_hal::flash::{Config as FlashConfig, Flash};
+use esp_hal::gpio::{Input, InputConfig, Io, Level, Output, OutputConfig};
+use esp_hal::i2c::master::{Config as I2cConfig, I2c};
+use esp_hal::time::Rate;
+use esp_hal::timer::timg::TimerGroup;
+use esp_hal::uart::Uart;
 use log::{error, info, warn};
+use static_cell::StaticCell;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-/// Overcurrent limit armed in the INA237 (firmware-design.md: `OC_LIMIT_A` default).
-const OVERCURRENT_LIMIT_MA: u32 = 40_000;
+/// 1 Mbit/s from the 80 MHz PLL: prescaler 5, 16 time quanta (1 + 7 + 5 + 3), sampling at 81 %.
+const CAN_TIMING: Timing = Timing {
+    baud_rate_prescaler: 5,
+    propagation_segment: 7,
+    phase_segment_1: 5,
+    phase_segment_2: 3,
+    sync_jump_width: 3,
+};
+
+static CAN: StaticCell<CanFd<'static, Async>> = StaticCell::new();
 
 #[esp_hal::main]
-async fn main(_spawner: Spawner) -> ! {
+async fn main(spawner: Spawner) -> ! {
     esp_println::logger::init_logger_from_env();
     let p = esp_hal::init(esp_hal::Config::default());
     let timg0 = TimerGroup::new(p.TIMG0);
     esp_rtos::start(timg0.timer0);
 
-    info!("DroidPowerSense {} bring-up", env!("CARGO_PKG_VERSION"));
+    info!("DroidPowerSense {}", env!("CARGO_PKG_VERSION"));
 
-    // IO1 PWR_CUTOFF: high = load off. Drive it low so the load stays on, matching the pull-down.
-    let _pwr_cutoff = Output::new(p.GPIO1, Level::Low, OutputConfig::default());
+    // IO1 PWR_CUTOFF: high = load off. Low keeps the load on, as the pull-down did through boot.
+    let pwr_cutoff = Output::new(p.GPIO1, Level::Low, OutputConfig::default());
     // IO12 lit remote-switch LED: on, as its pull-up leaves it.
-    let _switch_led = Output::new(p.GPIO12, Level::High, OutputConfig::default());
+    let switch_led = Output::new(p.GPIO12, Level::High, OutputConfig::default());
     // IO0 PWR_PGOOD (low = load on and OK) and IO4 INA_ALERT (active low) have board pull-ups.
     let pgood = Input::new(p.GPIO0, InputConfig::default());
     let alert = Input::new(p.GPIO4, InputConfig::default());
-
     let circuit = CircuitId::from_io7(Input::new(p.GPIO7, InputConfig::default()).is_high());
-    info!(
-        "circuit {} (CAN node ID {} by default)",
-        circuit.number(),
-        circuit.node_id(0)
-    );
+
+    // Parameters.
+    let mut storage = Flash::new(p.FLASH, FlashConfig::default())
+        .inspect_err(|e| error!("flash unavailable: {e:?}"))
+        .ok()
+        .and_then(|flash| {
+            storage::Storage::new(flash)
+                .inspect_err(|e| error!("parameter storage unavailable: {e:?}"))
+                .ok()
+        });
+    let params = match storage.as_mut().map(|s| s.load()) {
+        Some((params, Ok(()))) => {
+            info!("parameters loaded from flash");
+            params
+        }
+        Some((params, Err(e))) => {
+            warn!("no saved parameters ({e:?}); using defaults");
+            params
+        }
+        None => Default::default(),
+    };
+    if let Ok(mut slot) = shared::STORAGE.try_lock() {
+        *slot = storage;
+    }
+
+    let node_id = circuit.node_id(params.can_node_id);
+    shared::NODE_ID.store(node_id, Ordering::Relaxed);
+    info!("circuit {}, CAN node ID {node_id}", circuit.number());
+    shared::init(Controller::new(circuit, params, shared::now_ms()));
+
+    // The overcurrent path: ALERT interrupt to PWR_CUTOFF.
+    let mut io = Io::new(p.IO_MUX);
+    cutoff::init(&mut io, pwr_cutoff, alert);
 
     // IO6 VBAT_ADC: VSW_CTRL ÷ 11, up to about 2.9 V at 32 V, inside the 11 dB range (0–3.3 V).
-    let mut vbat_adc = (|| {
+    let adc = (|| {
         let mut config = AdcConfig::new();
-        let pin =
-            config.enable_pin_with_cal::<_, AdcCalCurve<ADC1>>(p.GPIO6, Attenuation::_11dB)?;
+        let pin = config.enable_pin_with_cal::<_, AdcCalCurve<_>>(p.GPIO6, Attenuation::_11dB)?;
         Ok::<_, AdcError>((Adc::new(p.ADC1, config)?, pin))
     })()
     .inspect_err(|e| error!("ADC init failed: {e:?}"))
@@ -73,9 +124,9 @@ async fn main(_spawner: Spawner) -> ! {
     .with_sda(p.GPIO2)
     .with_scl(p.GPIO3);
     let mut ina = ina::Ina237::new(i2c, Settings::BOARD);
-    let mut ina_ok = match ina.init(OVERCURRENT_LIMIT_MA) {
+    let ina_ok = match ina.init(params.oc_limit_ma()) {
         Ok(()) => {
-            info!("INA237 found and configured");
+            info!("INA237 configured");
             true
         }
         Err(e) => {
@@ -84,58 +135,60 @@ async fn main(_spawner: Spawner) -> ! {
         }
     };
 
-    loop {
-        let pin_mv = vbat_adc.as_mut().map(|(adc, pin)| {
-            loop {
-                match adc.read_oneshot(pin) {
-                    Ok(mv) => break mv as u32,
-                    Err(nb::Error::WouldBlock) => continue,
-                    Err(nb::Error::Other(e)) => {
-                        warn!("ADC read failed: {e:?}");
-                        break 0;
-                    }
-                }
-            }
-        });
-        if let Some(pin_mv) = pin_mv {
-            info!(
-                "battery ≈ {} mV (IO6 {} mV, VSW_CTRL {} mV)",
-                vbat::battery_mv(pin_mv, vbat::DEFAULT_DIODE_DROP_MV),
-                pin_mv,
-                vbat::vsw_ctrl_mv(pin_mv)
-            );
-        }
+    // UART1 on J8: TX IO5, RX IO10. SERIAL_BAUD is range-checked, so its config is valid.
+    let (uart_rx, uart_tx) = Uart::new(p.UART1, uart::config(params.serial_baud))
+        .expect("valid UART config")
+        .with_tx(p.GPIO5)
+        .with_rx(p.GPIO10)
+        .into_async()
+        .split();
+    let uart_tx = uart::init_tx(uart_tx);
 
-        if !ina_ok {
-            ina_ok = ina.init(OVERCURRENT_LIMIT_MA).is_ok();
-        }
-        if ina_ok {
-            match ina.sample() {
-                Ok(s) => info!(
-                    "VOUT {} mV, current {} mA, INA237 {}.{:03} °C, diag {:?}",
-                    s.vbus_mv,
-                    s.current_ma,
-                    s.die_temp_mc / 1000,
-                    (s.die_temp_mc % 1000).unsigned_abs(),
-                    s.diag
-                ),
+    // TWAI: TX IO8, RX IO9.
+    let can = match CanFd::new(
+        p.TWAI0,
+        CanConfig::default().with_nominal_timing(CAN_TIMING),
+    ) {
+        Ok(can) => {
+            let mut can = can.with_rx(p.GPIO9).with_tx(p.GPIO8).into_async();
+            match can.start() {
+                Ok(()) => Some(can),
                 Err(e) => {
-                    error!("INA237 read failed: {e:?}");
-                    ina_ok = false;
+                    error!("CAN start failed: {e:?}");
+                    None
                 }
             }
         }
+        Err(e) => {
+            error!("CAN config failed: {e:?}");
+            None
+        }
+    };
 
-        info!(
-            "PWR_PGOOD {} (low = load on), INA_ALERT {} (low = alert)",
-            level(pgood.is_high()),
-            level(alert.is_high())
-        );
+    let serial_events = shared::EVENTS.subscriber().expect("serial subscriber");
+    let can_events = shared::EVENTS.subscriber().expect("CAN subscriber");
 
-        Timer::after(Duration::from_secs(1)).await;
+    let sampler = sampler::Sampler {
+        ina,
+        ina_ok,
+        adc,
+        pgood,
+    };
+    spawner.spawn(sampler::run(sampler).unwrap());
+    spawner.spawn(sampler::led(switch_led).unwrap());
+    spawner.spawn(uart::rx(uart_rx, uart_tx).unwrap());
+    spawner.spawn(uart::tx(uart_tx, serial_events).unwrap());
+    if let Some(can) = can {
+        let (can_rx, can_tx) = CAN.init(can).split();
+        let can_tx = can::init_tx(can_tx);
+        spawner.spawn(can::rx(can_rx, can_tx).unwrap());
+        spawner.spawn(can::publisher(can_tx, can_events).unwrap());
     }
-}
 
-fn level(high: bool) -> &'static str {
-    if high { "high" } else { "low" }
+    let reset_reason = esp_hal::system::reset_reason().map_or(0, |r| r as u16);
+    shared::emit_one(Event::Boot { reset_reason });
+
+    loop {
+        Timer::after(Duration::from_secs(3600)).await;
+    }
 }

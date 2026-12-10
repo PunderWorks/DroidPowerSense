@@ -4,7 +4,9 @@
 
 use super::types::Bytes;
 use super::types::power::{BatteryInfo, CircuitStatus};
-use super::types::protocol::{Health, NodeStatus, mode};
+use super::types::protocol::{
+    GetNodeInfoResponse, HardwareVersion, Health, NodeStatus, SoftwareVersion, mode,
+};
 use super::types::punderworks::{BoardStatus, Event, GetBatteryPresetResponse};
 use crate::circuit::CircuitId;
 use crate::preset::{PRESETS, Preset};
@@ -33,6 +35,30 @@ pub fn node_status(uptime_sec: u32, flags: &StatusFlags) -> NodeStatus {
         mode: mode::OPERATIONAL,
         sub_mode: 0,
         vendor_specific_status_code: flags.to_word(),
+    }
+}
+
+/// The GetNodeInfo response. `firmware_version` is the build's major and minor version;
+/// `unique_id` the eFuse MAC, zero-padded.
+pub fn node_info(
+    status: NodeStatus,
+    firmware_version: (u8, u8),
+    unique_id: [u8; 16],
+) -> GetNodeInfoResponse {
+    GetNodeInfoResponse {
+        status,
+        software_version: SoftwareVersion {
+            major: firmware_version.0,
+            minor: firmware_version.1,
+            ..Default::default()
+        },
+        hardware_version: HardwareVersion {
+            major: HARDWARE_VERSION.0,
+            minor: HARDWARE_VERSION.1,
+            unique_id,
+            ..Default::default()
+        },
+        name: NODE_NAME.into(),
     }
 }
 
@@ -175,6 +201,26 @@ mod tests {
             load_on: true,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn node_info_identity() {
+        let mut id = [0u8; 16];
+        id[..6].copy_from_slice(&[1, 2, 3, 4, 5, 6]);
+        let info = node_info(node_status(42, &flags()), (0, 3), id);
+        assert_eq!(info.status.uptime_sec, 42);
+        assert_eq!(
+            (info.software_version.major, info.software_version.minor),
+            (0, 3)
+        );
+        assert_eq!(info.software_version.optional_field_flags, 0);
+        assert_eq!(
+            (info.hardware_version.major, info.hardware_version.minor),
+            HARDWARE_VERSION
+        );
+        assert_eq!(info.hardware_version.unique_id, id);
+        assert!(info.hardware_version.certificate_of_authenticity.is_empty());
+        assert_eq!(info.name.as_slice(), NODE_NAME.as_bytes());
     }
 
     #[test]

@@ -120,6 +120,15 @@ serial), and no low-battery action is taken.
   within a few milliseconds.
   - Record the cutoff reason as overcurrent and send `OVERCURRENT_CUTOFF`.
   - Don't check for regen.
+  - Until the sampler has recorded the cutoff, nothing may drive PWR_CUTOFF low again, so a sample
+    taken just before the alert can't undo it.
+  - **Missed edge:** if ALERT is low when the sampler looks (for example, already low when the
+    interrupt was armed), it trips the same way.
+- **During a flash write:** `SAVE`, ExecuteOpcode SAVE and ERASE erase a flash sector, which
+  suspends the cache for tens of milliseconds. The ALERT handler runs from flash, so an overcurrent
+  in that window is cut off late, after the write. The LM5060's V_DS trip and the battery-lead fuse
+  still protect meanwhile. Saving is a configuration step, done with the droid at rest. A hardware
+  path from ALERT to PWR_CUTOFF (GPIO ETM) could close the window later.
 - **Conversion times:** choose the INA237 conversion time and averaging so that one conversion plus
   the interrupt path stays well under 5 ms *(bench: PCB README step 6a)*. Telemetry averaging
   happens in firmware, not in the INA237.
@@ -158,8 +167,8 @@ healthier than it is.
 
 ### Restore
 
-- **Clearing:** `RESTORE` pulses PWR_CUTOFF high, then low. That clears both a firmware cutoff and an
-  LM5060 latch.
+- **Clearing:** `RESTORE` pulses PWR_CUTOFF high for 20 ms, then low. That clears both a firmware
+  cutoff and an LM5060 latch.
 - **Low battery after a restore:** the low-battery logic starts again from its debounce. So a pack
   that's still critical counts down again.
 
@@ -240,10 +249,15 @@ DroneCAN convention:
 type or out of range is ignored, and the response carries the unchanged value, so the client can
 see that it didn't take.
 
+**Taking effect:** at once, except `CAN_NODE_ID`, which applies at the next boot, and
+`SERIAL_BAUD`, which applies after the reply to the `SET` that changed it has gone out.
+
 **In flash:** one record, versioned and protected by a CRC-32, holding each parameter keyed by its
 index. A record from older firmware still loads: parameters it lacks keep their defaults, and
 unknown indexes or out-of-range values are skipped. With no valid record (new board, erased or
 corrupt flash), the board starts on the defaults: unconfigured, so it reports `UNCONFIGURED`.
+The record lives in the first 4 KiB sector of the `nvs` data partition (0x9000 in espflash's default
+partition table).
 
 | Name | Type | Default | Range | Meaning |
 |---|---|---|---|---|
@@ -270,6 +284,15 @@ corrupt flash), the board starts on the defaults: unconfigured, so it reports `U
 | 1091 | `uavcan.equipment.power.CircuitStatus` | `CAN_FAST_RATE_HZ` | `circuit_id`, `voltage` = VOUT, `current`, `error_flags`: OVERCURRENT on an overcurrent cutoff, UNDERVOLTAGE while low battery is critical |
 | 20600 | `punderworks.power.Event` | On event | See vendor types |
 | 20601 | `punderworks.power.BoardStatus` | 1 Hz | See vendor types |
+
+**Priorities:** Event high (8); BatteryInfo and CircuitStatus medium (16); NodeStatus and
+BoardStatus low (24). Responses take their request's priority.
+
+**Rates:** a change to `CAN_FAST_RATE_HZ` or `SERIAL_RATE_HZ` applies within a second. The board
+samples every 20 ms, so rates above 50 Hz would only repeat readings.
+
+**With no other node on the bus,** each frame is given up after 3 retransmissions, and the board
+carries on; it doesn't wait for the bus.
 
 **BatteryInfo fields:**
 - `voltage` and `current`: measured.
@@ -380,7 +403,7 @@ terminated with `\n`. A received `\r` is ignored.
 | `$DPS,E,<circuit>,<uptime_ms>,<EVENT_NAME>,<argument>` | On event | Events table |
 | `$DPS,P,<index>,<count>,<id>,<chemistry>,<cells>,<full_mV>,<empty_mV>,<name>` | `PRESETS` reply | One line per preset |
 | `$DPS,PARAM,<name>,<value>,<default>,<min>,<max>` | `GET` / `PARAMS` reply | One line per parameter |
-| `$DPS,INFO,<circuit>,<node_id>,<fw_version>,<hw_version>,<unique_id>` | `INFO` reply | |
+| `$DPS,INFO,<circuit>,<node_id>,<fw_version>,<hw_version>,<unique_id>` | `INFO` reply | `unique_id`: the GetNodeInfo unique ID, 32 hex digits |
 | `$DPS,OK,<cmd>[,<detail>]` | After a command | `CUTOFF` may reply `OK,CUTOFF,PENDING_REGEN` |
 | `$DPS,ERR,<cmd>,<reason>` | After a command | `UNKNOWN`, `BAD_VALUE`, `CHECKSUM`, `RANGE`, `FLASH` |
 
