@@ -185,3 +185,7 @@ Third-party files keep their own terms:
 - the vendor 3D models in [`PCB/libraries/3dmodels/`](PCB/libraries/3dmodels/README.md);
 - the standard DroneCAN definitions used as test fixtures in
   [`src/core/tests/fixtures/dsdl/`](src/core/tests/fixtures/dsdl/LICENSE) (MIT).
+
+The PunderWorks logo is not covered by the GPL: all rights to it are reserved. That includes the
+logo files in [`PCB/libraries/logos/`](PCB/libraries/logos/), the `PunderWorks_Logo_*` footprints
+and the logo on the board.
