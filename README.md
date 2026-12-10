@@ -9,6 +9,14 @@ droid's electronics, and reports battery voltage and current over CAN FD and UAR
   <img src="PCB/assets/DroidPowerSense-v1.1-rear.png" alt="DroidPowerSense v1.1, back, blue solder mask: the marked heatsink area under the power stage, the PunderWorks logo, the V1.1 label and the repository QR code" width="49%">
 </p>
 
+The first boards back from fab, bare and then hand-assembled with the connectors, headers and
+socketed ESP32-C5-Zero module:
+
+<p align="center">
+  <img src="PCB/assets/droid-power-sense-bare.jpg" alt="A fabricated DroidPowerSense board with its surface-mount parts placed and the hand-soldered parts not yet fitted: empty XT60 pads, header holes and the ESP32-C5 module footprint" width="49%">
+  <img src="PCB/assets/droid-power-sense-assembled.jpg" alt="The same board assembled: yellow XT60 battery input and load output along the top, the ESP32-C5-Zero module socketed in the middle, white remote-switch, CAN and UART connectors, and the circuit ID, CAN termination and UART voltage jumpers" width="49%">
+</p>
+
 ## What it does
 
 - **Power switch with zero drain.** Back-to-back MOSFETs under an LM5060 controller switch up to
