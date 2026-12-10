@@ -243,7 +243,11 @@ impl Controller {
         });
         self.latest.estimate = Some(estimate);
 
-        let floor_mv = self.preset().map_or(0, |p| p.load_floor_mv());
+        let floor_mv = self
+            .preset()
+            .map_or(crate::preset::UNCONFIGURED_LOAD_FLOOR_MV, |p| {
+                p.load_floor_mv()
+            });
         if let Some(out) = self
             .low_batt
             .update(m.now_ms, estimate.percent, battery_mv, floor_mv)
@@ -810,6 +814,24 @@ mod tests {
         }
         e.push(None);
         assert_eq!(e.iter().count(), 4);
+    }
+
+    #[test]
+    fn unconfigured_cuts_off_below_the_lowest_preset_floor() {
+        let mut p = Params::default();
+        p.set(ParamId::LowbattCountdownS, Value::Int(5)).unwrap();
+        let mut c = Controller::new(CircuitId::One, p, 0);
+        // A 6S pack sitting at 19 V is low but above every floor: no alarm without a preset.
+        let events = run(&mut c, 0, 10_000, |t| load_on(t, 19_000, 500));
+        assert!(events.is_empty(), "{events:?}");
+        // Sagging below 14.5 V for 2 s goes critical, then cuts off after the countdown.
+        let floor = preset::UNCONFIGURED_LOAD_FLOOR_MV;
+        let events = run(&mut c, 10_050, 30_000, |t| load_on(t, floor - 100, 500));
+        let codes: Vec<&str> = events.iter().map(|e| e.name()).collect();
+        assert!(codes.contains(&"LOW_BATT_CRITICAL"), "{codes:?}");
+        assert!(codes.contains(&"LOW_BATT_CUTOFF"), "{codes:?}");
+        assert!(c.cutoff_output());
+        assert_eq!(c.flags().cutoff_reason, CutoffReason::LowBattery);
     }
 
     #[test]
