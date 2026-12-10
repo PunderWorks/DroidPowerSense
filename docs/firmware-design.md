@@ -116,19 +116,23 @@ serial), and no low-battery action is taken.
   - Program the INA237 SOVL to `OC_LIMIT_A`.
   - Use ALATCH = 1, so an alert can't be missed, and SLOWALERT = 0, so the limit is compared against
     each conversion.
-- **Response:** on ALERT (IO4 falling), set PWR_CUTOFF (IO1) high from the interrupt, not a task,
-  within a few milliseconds.
+- **Response:** on ALERT (IO4 falling), set PWR_CUTOFF (IO1) high at once, by two paths:
+  - **Hardware:** an ETM channel links the IO4 falling-edge event to the IO1 set task. No CPU is
+    involved, so it also works during a flash write, while interrupts wait. esp-hal 1.3 has no C5
+    ETM driver, so the firmware writes the registers as ESP-IDF does
+    ([`cutoff.rs`](../src/firmware/src/cutoff.rs)).
+  - **Interrupt:** the IO4 interrupt sets IO1 high too, and flags the alert for the sampler.
   - Record the cutoff reason as overcurrent and send `OVERCURRENT_CUTOFF`.
   - Don't check for regen.
   - Until the sampler has recorded the cutoff, nothing may drive PWR_CUTOFF low again, so a sample
-    taken just before the alert can't undo it.
+    taken just before the alert can't undo it. Nor while ALERT is low, which covers an alert during
+    a critical section: ETM has already cut the load, but the interrupt waits for the section to
+    end.
   - **Missed edge:** if ALERT is low when the sampler looks (for example, already low when the
     interrupt was armed), it trips the same way.
 - **During a flash write:** `SAVE`, ExecuteOpcode SAVE and ERASE erase a flash sector, which
-  suspends the cache for tens of milliseconds. The ALERT handler runs from flash, so an overcurrent
-  in that window is cut off late, after the write. The LM5060's V_DS trip and the battery-lead fuse
-  still protect meanwhile. Saving is a configuration step, done with the droid at rest. A hardware
-  path from ALERT to PWR_CUTOFF (GPIO ETM) could close the window later.
+  suspends the cache for tens of milliseconds. The ETM path still cuts the load off at once; the
+  interrupt, and so the `OVERCURRENT_CUTOFF` event, follow when the write ends.
 - **Conversion times:** choose the INA237 conversion time and averaging so that one conversion plus
   the interrupt path stays well under 5 ms *(bench: PCB README step 6a)*. Telemetry averaging
   happens in firmware, not in the INA237.

@@ -4,7 +4,8 @@
 //!
 //! - [`sampler`]: INA237, battery ADC and PWR_PGOOD every 20 ms; drives PWR_CUTOFF; the switch
 //!   LED.
-//! - [`cutoff`]: the INA237 ALERT interrupt, which cuts the load off at once on overcurrent.
+//! - [`cutoff`]: on an INA237 ALERT, cuts the load off at once, in hardware (ETM) and from the
+//!   interrupt.
 //! - [`uart`]: the serial protocol on J8.
 //! - [`can`]: DroneCAN at 1 Mbps.
 //! - [`storage`]: the parameters in flash.
@@ -103,7 +104,9 @@ async fn main(spawner: Spawner) -> ! {
     info!("circuit {}, CAN node ID {node_id}", circuit.number());
     shared::init(Controller::new(circuit, params, shared::now_ms()));
 
-    // The overcurrent path: ALERT interrupt to PWR_CUTOFF.
+    // The overcurrent path: ALERT (IO4) falling sets PWR_CUTOFF (IO1) high in hardware (ETM), and
+    // the interrupt records it.
+    cutoff::init_hardware_path(p.GPIO_SD, p.ETM);
     let mut io = Io::new(p.IO_MUX);
     cutoff::init(&mut io, pwr_cutoff, alert);
 

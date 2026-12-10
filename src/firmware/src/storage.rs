@@ -3,7 +3,7 @@
 //!
 //! Erasing or writing flash suspends the cache, so interrupts whose code is in flash, the ALERT
 //! handler among them, wait until it finishes (a sector erase takes tens of milliseconds). The
-//! LM5060's own V_DS protection still acts meanwhile.
+//! overcurrent cutoff itself doesn't wait: its ETM path is hardware (`cutoff.rs`).
 
 use dps_core::params::{Params, storage};
 use esp_bootloader_esp_idf::partitions::{
