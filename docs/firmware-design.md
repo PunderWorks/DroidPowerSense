@@ -280,12 +280,17 @@ see that it didn't take.
 **Taking effect:** at once, except `CAN_NODE_ID`, which applies at the next boot, and
 `SERIAL_BAUD`, which applies after the reply to the `SET` that changed it has gone out.
 
-**In flash:** one record, versioned and protected by a CRC-32, holding each parameter keyed by its
-index. A record from older firmware still loads: parameters it lacks keep their defaults, and
-unknown indexes or out-of-range values are skipped. With no valid record (new board, erased or
-corrupt flash), the board starts on the defaults: unconfigured, so it reports `UNCONFIGURED`.
-The record lives in the first 4 KiB sector of the `nvs` data partition (0x9000 in espflash's default
-partition table).
+**In flash:** a record, versioned and protected by a CRC-32, holding a save sequence number and
+each parameter keyed by its index. A record from older firmware still loads: parameters it lacks
+keep their defaults, and unknown indexes or out-of-range values are skipped.
+
+- **Two slots:** the first two 4 KiB sectors of the `nvs` data partition (0x9000 and 0xA000 in
+  espflash's default partition table). Each save goes to the slot not holding the newest record,
+  and the board loads the newest valid one. Losing power mid-save leaves the previous record, so a
+  board never falls back to the defaults because of a save cut short.
+- **No valid record** (new board, erased flash, or both slots corrupt): the board starts on the
+  defaults. It is then unconfigured, so it reports `UNCONFIGURED`.
+- **ERASE** erases both slots.
 
 | Name | Type | Default | Range | Meaning |
 |---|---|---|---|---|
