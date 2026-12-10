@@ -21,6 +21,10 @@ Values marked *(bench)* are starting points to confirm on a real board and pack.
   14.5 V (5S Li-ion), for every pack. That's within every preset's limits, so it never cuts off a
   healthy pack, but on a 6S–8S pack it comes well past empty. It's a backstop, not a substitute
   for setting the preset.
+- **With no capacity set, DPS learns one for the current boot.** Owners swap packs of different
+  sizes on one circuit, so a fixed `BATT_CAPACITY_MAH` is often wrong. A learned value lasts until
+  power-off: a pack swap power-cycles the board, so each pack starts fresh. A configured capacity
+  always wins.
 - **DPS owns the preset list.** Amidala reads the catalog from the board, so a new preset needs only
   a DPS firmware update.
 - **CAN:** DroneCAN on CAN 2.0B at 1 Mbps. Not CAN FD: Amidala's ESP32-S3 has classic CAN only.
@@ -96,13 +100,31 @@ before filtering.
    - Firmware refines R from ΔV/ΔI across steps in load current larger than 3 A, clamped to a sane
      range and smoothed. The learned value resets at boot.
 3. **Look up percent.** Piecewise-linear interpolation on the preset's curve, clamped to 0–100 %.
-4. **Coulomb counting** (only if `BATT_CAPACITY_MAH` > 0).
+4. **Coulomb counting**, with `BATT_CAPACITY_MAH` > 0 or once a capacity has been learned (step 5).
    - Integrate current from the starting percent.
    - Correct slowly toward the voltage percent whenever the pack has been near rest (|I| < 1 A) for
      60 s.
    - The count is lost at power-off. The next boot restarts from the rest voltage, which is accurate
      there because the board's typical idle load is well under 1 A.
-5. **Smooth, as Snips does.**
+5. **Learn the capacity** (with `BATT_CAPACITY_MAH` = 0, Li-ion and LiPo presets only).
+   - **Rest points:** the voltage percent (step 3) once the pack has rested (|I| < 1 A) for 60 s,
+     taken from the last reading before the load comes back, with the net charge drawn by then.
+     Points at exactly 0 % or 100 % are skipped: clamped there, they understate the drop.
+   - **Reading:** charge drawn ÷ drop in percent between two rest points, once the drop is at least
+     20 %. Until then the earlier point stays the anchor. A later point that reads higher becomes
+     the new anchor. A reading outside 0.5–100 Ah is discarded.
+   - **Smoothing:** readings are pooled as total charge over total drop, so a longer drop counts
+     for more.
+   - **Until the first reading** the percent is from voltage only. After it, coulomb counting
+     starts from the voltage percent, and each new reading rescales the count, keeping the percent.
+   - **Reported** as the capacity in `$DPS,B` and BatteryInfo, with the `CAPACITY_LEARNED` status
+     flag set. Lost at power-off.
+   - **Accuracy** is only as good as the curve over the drop: a curve 2 % off over a 20 % drop
+     gives a capacity 10 % off. Refine the curves from bench discharges.
+   - **Not LiFePO4:** its curve is too flat between about 20 % and 80 % to measure a drop.
+   - **Protection:** the load floor is voltage-based and unaffected. The percent thresholds (warning,
+     critical) follow the counted percent, as with a configured capacity.
+6. **Smooth, as Snips does.**
    - A moving average of the percent with a 5 s time constant, given in milliseconds so it behaves
      the same at any loop rate.
    - The reported whole percent changes only once the smoothed value is 0.3 % past the rounding
@@ -251,7 +273,8 @@ host that misses one catches up from these flags.
 | 6 | `LOW_BATT_CRITICAL` | Countdown running |
 | 7 | `UNCONFIGURED` | `BATT_PRESET` = 0 |
 | 8 | `SENSOR_FAULT` | INA237 not responding |
-| 9–11 | — | Reserved, 0 |
+| 9 | `CAPACITY_LEARNED` | The reported capacity was learned this boot, not set in `BATT_CAPACITY_MAH` |
+| 10–11 | — | Reserved, 0 |
 | 12–15 | Cutoff reason | 0 none, 1 overcurrent, 2 low battery, 3 command, 4 LM5060 fault |
 
 ## Events
@@ -304,7 +327,7 @@ keep their defaults, and unknown indexes or out-of-range values are skipped.
 | Name | Type | Default | Range | Meaning |
 |---|---|---|---|---|
 | `BATT_PRESET` | int | 0 | 0–5 | Battery preset id; 0 = unconfigured |
-| `BATT_CAPACITY_MAH` | int | 0 | 0–100000 | Pack capacity; 0 = unknown (no coulomb counting) |
+| `BATT_CAPACITY_MAH` | int | 0 | 0–100000 | Pack capacity; 0 = learn it each boot (voltage only until learned; LiFePO4: voltage only) |
 | `OC_LIMIT_A` | real | 40 | 5–60 | Overcurrent cutoff *(bench)* |
 | `LOWBATT_ACTION` | int | 1 | 0–1 | 0 = warn only, 1 = countdown then cutoff |
 | `LOWBATT_COUNTDOWN_S` | int | 30 | 5–120 | Countdown before a low-battery cutoff |
@@ -341,7 +364,8 @@ carries on; it doesn't wait for the bus.
 - `temperature`: NaN. The board has no pack sensor; its own temperature is in BoardStatus.
 - `average_power_10sec`: measured.
 - `full_charge_capacity_wh`: the capacity times the preset's mid-curve pack voltage (halfway
-  between full and empty, about the nominal voltage), or NaN with no capacity or preset.
+  between full and empty, about the nominal voltage), or NaN with no capacity or preset. The
+  capacity is the configured or learned one; `CAPACITY_LEARNED` says which.
 - `remaining_capacity_wh`: that times the reported percent, else NaN.
 - `hours_to_full_charge`: 0.
 - `status_flags`: IN_USE while the load is on; OVERLOAD after an overcurrent cutoff.
@@ -452,6 +476,8 @@ terminated with `\n`. A received `\r` is ignored.
 `chemistry` is `LIION`, `LIPO` or `LIFEPO4`.
 
 - **Unconfigured:** the `B` line sends preset id `0` and name `-`.
+- **`capacity_mAh`** is the capacity in use: `BATT_CAPACITY_MAH`, else the one learned this boot
+  (with `CAPACITY_LEARNED` set), else 0.
 - **`ERR` reasons:**
   - `UNKNOWN`: an unknown command or parameter name.
   - `BAD_VALUE`: missing or extra arguments, or a value that isn't a number of the parameter's
@@ -506,7 +532,8 @@ The same flow works over CAN and serial.
 - **Serial path (V1, or V2 without CAN):** a parser for the lines above on one of its UARTs, at the
   board's `SERIAL_BAUD`.
 - **Web UI:** a power page showing each circuit's voltage, current, percent, flags and events. It
-  also needs preset selection, capacity entry and a restore button.
+  also needs preset selection, capacity entry and a restore button. Show a capacity with
+  `CAPACITY_LEARNED` set as learned ("about 9.6 Ah (learned)").
 - **Response to events:**
   - `LOW_BATT_CRITICAL`: stop the drive and park the dome before the countdown ends.
   - `OVERCURRENT_CUTOFF` and `HW_FAULT`: surface them to the user.

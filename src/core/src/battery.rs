@@ -9,7 +9,8 @@
 //! 2. Smooth the rest voltage with Snips' time-constant moving average ([`LevelFilter`]) and map it
 //!    to a percent on the preset's curve.
 //! 3. With a capacity set, count charge instead, corrected slowly toward the voltage estimate
-//!    while the pack rests ([`CoulombCounter`]).
+//!    while the pack rests ([`CoulombCounter`]). With none set, learn one from the charge drawn
+//!    between rest points ([`CapacityLearner`]) and count against that once it's known.
 //! 4. Report a whole percent with Snips' hysteresis ([`PercentHysteresis`]).
 
 use crate::preset::{self, Preset};
@@ -171,6 +172,15 @@ impl CoulombCounter {
         }
     }
 
+    /// Changes the capacity, keeping the percent: a learned capacity is refined as it goes.
+    pub fn set_capacity(&mut self, capacity_mah: u32) {
+        let full = capacity_mah as i64 * Self::MAMS_PER_MAH;
+        if full != self.full && self.full > 0 {
+            self.remaining = (self.remaining as i128 * full as i128 / self.full as i128) as i64;
+        }
+        self.full = full;
+    }
+
     pub fn permille(&self) -> u16 {
         if self.full == 0 {
             return 0;
@@ -198,6 +208,92 @@ impl CoulombCounter {
     }
 }
 
+/// A rest point: the voltage percent once the pack has settled, and the net charge drawn by then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RestPoint {
+    permille: u16,
+    drawn_mams: i64,
+}
+
+/// Learns the pack's capacity for this boot: charge drawn ÷ drop in voltage percent, between rest
+/// points (|I| < 1 A for 60 s, as for the [`CoulombCounter`] correction).
+///
+/// - A rest point is taken when the load comes back after a settled rest, from the last settled
+///   reading, so the voltage has recovered as far as it will.
+/// - A pair counts only across a drop of at least [`Self::MIN_DROP_PERMILLE`], to keep the
+///   curve's error small next to the drop. Until then the earlier point stays the anchor.
+/// - Points at the ends of the curve (0 % or 100 %) are skipped: clamped, they understate the drop.
+/// - Pairs are pooled, total charge over total drop, so a longer drop counts for more.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CapacityLearner {
+    rest_since_ms: Option<u64>,
+    /// The latest settled reading of the rest now in progress.
+    resting: Option<RestPoint>,
+    anchor: Option<RestPoint>,
+    total_mams: i64,
+    total_drop_permille: i64,
+}
+
+impl CapacityLearner {
+    /// Smallest drop in voltage percent between two rest points that gives a reading.
+    pub const MIN_DROP_PERMILLE: u16 = 200;
+    /// Readings outside this range are discarded as implausible for a droid pack.
+    pub const MIN_MAH: i64 = 500;
+    pub const MAX_MAH: i64 = 100_000;
+
+    /// `drawn_mams` is the net charge drawn since boot, in mA·ms.
+    pub fn update(&mut self, ma: i32, now_ms: u64, voltage_permille: u16, drawn_mams: i64) {
+        if ma.unsigned_abs() < CoulombCounter::REST_MA {
+            let since = *self.rest_since_ms.get_or_insert(now_ms);
+            if now_ms.saturating_sub(since) >= CoulombCounter::REST_SETTLE_MS {
+                self.resting = Some(RestPoint {
+                    permille: voltage_permille,
+                    drawn_mams,
+                });
+            }
+        } else {
+            self.rest_since_ms = None;
+            if let Some(point) = self.resting.take() {
+                self.rest_point(point);
+            }
+        }
+    }
+
+    fn rest_point(&mut self, point: RestPoint) {
+        if point.permille == 0 || point.permille >= 1_000 {
+            return;
+        }
+        let Some(anchor) = self.anchor else {
+            self.anchor = Some(point);
+            return;
+        };
+        if point.permille > anchor.permille {
+            // Reads higher than the anchor (it rested longer, say): start from here.
+            self.anchor = Some(point);
+            return;
+        }
+        let drop = (anchor.permille - point.permille) as i64;
+        if drop < Self::MIN_DROP_PERMILLE as i64 {
+            return;
+        }
+        let mams = point.drawn_mams - anchor.drawn_mams;
+        let mah = mams * 1_000 / drop / CoulombCounter::MAMS_PER_MAH;
+        if (Self::MIN_MAH..=Self::MAX_MAH).contains(&mah) {
+            self.total_mams += mams;
+            self.total_drop_permille += drop;
+        }
+        self.anchor = Some(point);
+    }
+
+    /// The learned capacity, once one pair of rest points has given a reading.
+    pub fn capacity_mah(&self) -> Option<u32> {
+        (self.total_drop_permille > 0).then(|| {
+            (self.total_mams * 1_000 / self.total_drop_permille / CoulombCounter::MAMS_PER_MAH)
+                as u32
+        })
+    }
+}
+
 /// What the estimator reports after each sample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Estimate {
@@ -209,6 +305,10 @@ pub struct Estimate {
     pub resistance_mohm: u32,
     /// Net charge drawn since boot (negative if regen has put back more than was drawn).
     pub used_mah: i32,
+    /// The capacity in use: `BATT_CAPACITY_MAH`, else a learned one, else 0 (voltage only).
+    pub capacity_mah: u32,
+    /// `capacity_mah` was learned this boot.
+    pub capacity_learned: bool,
 }
 
 /// The whole battery-level pipeline for one pack.
@@ -219,6 +319,8 @@ pub struct BatteryEstimator {
     resistance: ResistanceEstimator,
     filter: LevelFilter,
     coulomb: Option<CoulombCounter>,
+    /// Learning the capacity: only with none configured, and a chemistry that allows it.
+    learner: Option<CapacityLearner>,
     hysteresis: PercentHysteresis,
     drawn_mams: i64,
     last_ms: Option<u64>,
@@ -229,7 +331,7 @@ impl BatteryEstimator {
     pub const MAX_DT_MS: u64 = 10_000;
 
     /// `preset_id` is `BATT_PRESET` (0 = unconfigured); `capacity_mah` is `BATT_CAPACITY_MAH`
-    /// (0 = unknown, no coulomb counting).
+    /// (0 = learn it; voltage only until then).
     pub fn new(preset_id: u8, capacity_mah: u32) -> Self {
         let preset = preset::by_id(preset_id);
         let default_mohm = preset.map_or(preset::PATH_RESISTANCE_MOHM, |p| {
@@ -241,6 +343,9 @@ impl BatteryEstimator {
             resistance: ResistanceEstimator::new(default_mohm),
             filter: LevelFilter::default(),
             coulomb: None,
+            learner: preset
+                .filter(|p| capacity_mah == 0 && p.chemistry.learns_capacity())
+                .map(|_| CapacityLearner::default()),
             hysteresis: PercentHysteresis::default(),
             drawn_mams: 0,
             last_ms: None,
@@ -269,14 +374,19 @@ impl BatteryEstimator {
 
         let percent = self.preset.map(|preset| {
             let voltage_permille = preset.permille_for_rest_mv(rest_mv);
-            let permille = if self.capacity_mah > 0 {
-                let counter = self.coulomb.get_or_insert_with(|| {
-                    CoulombCounter::new(self.capacity_mah, voltage_permille)
-                });
-                counter.update(sample.ma, dt, sample.now_ms, voltage_permille);
-                counter.permille()
-            } else {
-                voltage_permille
+            if let Some(learner) = &mut self.learner {
+                learner.update(sample.ma, sample.now_ms, voltage_permille, self.drawn_mams);
+            }
+            let permille = match self.capacity() {
+                0 => voltage_permille,
+                capacity_mah => {
+                    let counter = self
+                        .coulomb
+                        .get_or_insert_with(|| CoulombCounter::new(capacity_mah, voltage_permille));
+                    counter.set_capacity(capacity_mah);
+                    counter.update(sample.ma, dt, sample.now_ms, voltage_permille);
+                    counter.permille()
+                }
             };
             self.hysteresis.update(permille)
         });
@@ -286,6 +396,16 @@ impl BatteryEstimator {
             rest_mv,
             resistance_mohm: (self.resistance.resistance_uohm() + 500) / 1_000,
             used_mah: (self.drawn_mams / CoulombCounter::MAMS_PER_MAH) as i32,
+            capacity_mah: self.capacity(),
+            capacity_learned: self.capacity_mah == 0 && self.capacity() > 0,
+        }
+    }
+
+    /// The capacity in use: configured, else learned, else 0.
+    fn capacity(&self) -> u32 {
+        match self.capacity_mah {
+            0 => self.learner.and_then(|l| l.capacity_mah()).unwrap_or(0),
+            configured => configured,
         }
     }
 }
@@ -482,6 +602,178 @@ mod tests {
                 .percent;
         }
         assert_eq!(last, Some(50));
+    }
+
+    const MAMS_PER_MAH: i64 = CoulombCounter::MAMS_PER_MAH;
+
+    /// Rests from `t` for 61 s at `permille` with `drawn_mah` drawn, then loads at 5 A; returns
+    /// the time after.
+    fn rest_then_load(l: &mut CapacityLearner, t: u64, permille: u16, drawn_mah: i64) -> u64 {
+        let drawn = drawn_mah * MAMS_PER_MAH;
+        for s in 0..=61 {
+            l.update(0, t + s * 1_000, permille, drawn);
+        }
+        l.update(5_000, t + 62_000, permille, drawn);
+        t + 63_000
+    }
+
+    #[test]
+    fn learner_reads_charge_over_percent_drop() {
+        let mut l = CapacityLearner::default();
+        let t = rest_then_load(&mut l, 0, 800, 0);
+        assert_eq!(l.capacity_mah(), None);
+        // 3 000 mAh for 30 %: a 10 Ah pack.
+        rest_then_load(&mut l, t, 500, 3_000);
+        assert_eq!(l.capacity_mah(), Some(10_000));
+    }
+
+    #[test]
+    fn learner_waits_for_a_large_enough_drop() {
+        let mut l = CapacityLearner::default();
+        let t = rest_then_load(&mut l, 0, 800, 0);
+        let t = rest_then_load(&mut l, t, 650, 1_500); // 15 %: too small, anchor stays at 80 %
+        assert_eq!(l.capacity_mah(), None);
+        rest_then_load(&mut l, t, 600, 2_000);
+        assert_eq!(l.capacity_mah(), Some(10_000));
+    }
+
+    #[test]
+    fn learner_needs_a_settled_rest() {
+        let mut l = CapacityLearner::default();
+        let t = rest_then_load(&mut l, 0, 800, 0);
+        // Only 30 s at rest: no point.
+        for s in 0..30 {
+            l.update(0, t + s * 1_000, 500, 3_000 * MAMS_PER_MAH);
+        }
+        l.update(5_000, t + 30_000, 500, 3_000 * MAMS_PER_MAH);
+        assert_eq!(l.capacity_mah(), None);
+    }
+
+    #[test]
+    fn learner_takes_the_last_settled_reading() {
+        let mut l = CapacityLearner::default();
+        let t = rest_then_load(&mut l, 0, 800, 0);
+        // The voltage keeps recovering through the rest: the last reading is the one used.
+        for s in 0..=120u64 {
+            let permille = if s < 100 { 450 } else { 500 };
+            l.update(0, t + s * 1_000, permille, 3_000 * MAMS_PER_MAH);
+        }
+        l.update(5_000, t + 121_000, 500, 3_000 * MAMS_PER_MAH);
+        assert_eq!(l.capacity_mah(), Some(10_000));
+    }
+
+    #[test]
+    fn learner_skips_the_ends_of_the_curve() {
+        let mut l = CapacityLearner::default();
+        let t = rest_then_load(&mut l, 0, 1_000, 0); // clamped at full: skipped
+        let t = rest_then_load(&mut l, t, 800, 1_000);
+        let t = rest_then_load(&mut l, t, 0, 9_000); // clamped at empty: skipped
+        assert_eq!(l.capacity_mah(), None);
+        rest_then_load(&mut l, t, 500, 4_000);
+        assert_eq!(l.capacity_mah(), Some(10_000));
+    }
+
+    #[test]
+    fn learner_moves_the_anchor_up() {
+        let mut l = CapacityLearner::default();
+        let t = rest_then_load(&mut l, 0, 700, 0);
+        let t = rest_then_load(&mut l, t, 800, 100); // reads higher: new anchor
+        rest_then_load(&mut l, t, 500, 3_100);
+        assert_eq!(l.capacity_mah(), Some(10_000));
+    }
+
+    #[test]
+    fn learner_discards_implausible_readings() {
+        let mut l = CapacityLearner::default();
+        let t = rest_then_load(&mut l, 0, 800, 0);
+        let t = rest_then_load(&mut l, t, 500, 100); // 333 mAh pack: discarded
+        assert_eq!(l.capacity_mah(), None);
+        let t = rest_then_load(&mut l, t, 800, 100);
+        rest_then_load(&mut l, t, 500, 100 + 40_000); // 133 Ah: discarded
+        assert_eq!(l.capacity_mah(), None);
+    }
+
+    #[test]
+    fn learner_pools_pairs_by_drop() {
+        let mut l = CapacityLearner::default();
+        let t = rest_then_load(&mut l, 0, 900, 0);
+        let t = rest_then_load(&mut l, t, 600, 3_000); // 30 % for 3 000 mAh: 10 Ah
+        rest_then_load(&mut l, t, 400, 5_400); // 20 % for 2 400 mAh: 12 Ah
+        // (3 000 + 2 400) / 50 %, not the plain mean of 11 Ah.
+        assert_eq!(l.capacity_mah(), Some(10_800));
+    }
+
+    #[test]
+    fn set_capacity_keeps_the_percent() {
+        let mut c = CoulombCounter::new(10_000, 600);
+        c.set_capacity(12_000);
+        assert_eq!(c.permille(), 600);
+        c.update(12_000, 360_000, 0, 600); // 1 200 mAh of 12 000: 10 %
+        assert_eq!(c.permille(), 500);
+    }
+
+    /// Runs a 6S Li-ion pack: rests 70 s at `rest_from`, then draws 10 A for `minutes` while the
+    /// rest voltage falls to `rest_to`, then rests 70 s and loads again. Returns the last estimate.
+    fn discharge(e: &mut BatteryEstimator, rest_from: u32, rest_to: u32, minutes: u64) -> Estimate {
+        let r_mohm = preset::by_id(2).unwrap().default_resistance_mohm();
+        let sag = 10 * r_mohm;
+        let mut t = 0;
+        let mut last = e.update(sample(t, rest_from, 0));
+        for _ in 0..70 {
+            t += 1_000;
+            last = e.update(sample(t, rest_from, 0));
+        }
+        let steps = minutes * 60;
+        for k in 1..=steps {
+            t += 1_000;
+            let rest = rest_from - ((rest_from - rest_to) as u64 * k / steps) as u32;
+            last = e.update(sample(t, rest - sag, 10_000));
+        }
+        for _ in 0..70 {
+            t += 1_000;
+            last = e.update(sample(t, rest_to, 0));
+        }
+        t += 1_000;
+        e.update(sample(t, rest_to - sag / 2, 5_000));
+        last
+    }
+
+    #[test]
+    fn estimator_learns_the_capacity_with_none_set() {
+        let mut e = BatteryEstimator::new(2, 0);
+        let flex = preset::by_id(2).unwrap();
+        let (from, to) = (23_400, 21_900);
+        let drop = (flex.permille_for_rest_mv(from) - flex.permille_for_rest_mv(to)) as u32;
+        assert!(drop >= CapacityLearner::MIN_DROP_PERMILLE as u32, "{drop}");
+
+        let before = discharge(&mut e, from, to, 30);
+        assert_eq!((before.capacity_mah, before.capacity_learned), (0, false));
+
+        // 10 A for 30 min = 5 000 mAh over the drop.
+        let est = e.update(sample(10_000_000, to - 650, 5_000));
+        let expected = 5_000 * 1_000 / drop;
+        assert!(est.capacity_learned);
+        assert!(
+            est.capacity_mah.abs_diff(expected) <= expected / 50,
+            "{} vs {expected}",
+            est.capacity_mah
+        );
+        assert!(e.coulomb.is_some(), "counts charge once learned");
+    }
+
+    #[test]
+    fn a_configured_capacity_is_not_learned() {
+        let mut e = BatteryEstimator::new(2, 4_000);
+        let est = discharge(&mut e, 23_400, 21_900, 30);
+        assert_eq!((est.capacity_mah, est.capacity_learned), (4_000, false));
+        assert!(e.learner.is_none());
+    }
+
+    #[test]
+    fn lifepo4_and_unconfigured_do_not_learn() {
+        assert!(BatteryEstimator::new(5, 0).learner.is_none());
+        assert!(BatteryEstimator::new(0, 0).learner.is_none());
+        assert!(BatteryEstimator::new(1, 0).learner.is_some());
     }
 
     #[test]

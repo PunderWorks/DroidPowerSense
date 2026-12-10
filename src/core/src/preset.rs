@@ -116,6 +116,13 @@ impl Chemistry {
         }
     }
 
+    /// Whether the board learns this chemistry's capacity with `BATT_CAPACITY_MAH` = 0
+    /// (firmware-design.md, *Battery level*). Not LiFePO4: its curve is too flat between about
+    /// 20 % and 80 % for a voltage percent to measure a 20 % drop.
+    pub fn learns_capacity(self) -> bool {
+        !matches!(self, Chemistry::LiFePo4)
+    }
+
     /// Name used in `GetBatteryPreset` and on serial.
     pub fn name(self) -> &'static str {
         match self {

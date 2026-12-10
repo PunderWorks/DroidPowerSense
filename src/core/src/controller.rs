@@ -337,7 +337,15 @@ impl Controller {
         self.low_batt.fill_flags(&mut flags);
         flags.unconfigured = self.preset().is_none();
         flags.sensor_fault = !self.latest.sensor_ok;
+        flags.capacity_learned = self.latest.estimate.is_some_and(|e| e.capacity_learned);
         flags
+    }
+
+    /// The capacity in use: `BATT_CAPACITY_MAH`, else the one learned this boot, else 0.
+    pub fn capacity_mah(&self) -> u32 {
+        self.latest
+            .estimate
+            .map_or(self.params.batt_capacity_mah, |e| e.capacity_mah)
     }
 
     pub fn percent(&self) -> Option<u8> {
@@ -361,7 +369,7 @@ impl Controller {
             current_ma: self.latest.current_ma,
             average_power_mw: self.power.mean_mw(),
             percent: self.percent(),
-            capacity_mah: self.params.batt_capacity_mah,
+            capacity_mah: self.capacity_mah(),
         };
         board::battery_info(self.circuit, self.preset(), &reading, &self.flags())
     }
@@ -404,7 +412,7 @@ impl Controller {
             preset: self.preset(),
             soc: self.percent(),
             rest_mv: e.map_or(0, |e| e.rest_mv),
-            capacity_mah: self.params.batt_capacity_mah,
+            capacity_mah: self.capacity_mah(),
             used_mah: e.map_or(0, |e| e.used_mah),
             resistance_mohm: e.map_or(0, |e| e.resistance_mohm),
             board_c: self.latest.die_temp_mc / 1000,
@@ -832,6 +840,46 @@ mod tests {
         assert!(codes.contains(&"LOW_BATT_CUTOFF"), "{codes:?}");
         assert!(c.cutoff_output());
         assert_eq!(c.flags().cutoff_reason, CutoffReason::LowBattery);
+    }
+
+    #[test]
+    fn a_learned_capacity_is_reported_and_flagged() {
+        let mut c = Controller::new(CircuitId::One, params(FLEX), 0);
+        assert_eq!(c.battery_line().capacity_mah, 0);
+        let sag = 10 * preset::by_id(FLEX).unwrap().default_resistance_mohm();
+        // Rest at 23.4 V, 10 A for 30 min down to 21.9 V, rest, then load again.
+        run(&mut c, 0, 70_000, |t| load_on(t, 23_400, 0));
+        let start = 70_050;
+        let end = start + 30 * 60_000;
+        run(&mut c, start, end, |t| {
+            load_on(
+                t,
+                23_400 - (1_500 * (t - start) / (end - start)) as u32 - sag,
+                10_000,
+            )
+        });
+        run(&mut c, end + 50, end + 70_000, |t| load_on(t, 21_900, 0));
+        assert!(!c.flags().capacity_learned);
+        run(&mut c, end + 70_050, end + 71_000, |t| {
+            load_on(t, 21_900 - sag / 2, 5_000)
+        });
+
+        let flags = c.flags();
+        assert!(flags.capacity_learned);
+        assert_ne!(flags.to_word() & StatusFlags::CAPACITY_LEARNED, 0);
+        let learned = c.battery_line().capacity_mah;
+        assert!((5_000..=50_000).contains(&learned), "{learned}");
+        assert!(c.battery_info().full_charge_capacity_wh.is_finite());
+    }
+
+    #[test]
+    fn a_configured_capacity_is_reported_unflagged() {
+        let mut p = params(FLEX);
+        p.set(ParamId::BattCapacityMah, Value::Int(4_000)).unwrap();
+        let mut c = Controller::new(CircuitId::One, p, 0);
+        run(&mut c, 0, 1_000, |t| load_on(t, 23_400, 500));
+        assert_eq!(c.battery_line().capacity_mah, 4_000);
+        assert!(!c.flags().capacity_learned);
     }
 
     #[test]

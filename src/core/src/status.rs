@@ -52,6 +52,8 @@ pub struct StatusFlags {
     pub unconfigured: bool,
     /// INA237 not responding.
     pub sensor_fault: bool,
+    /// The reported capacity was learned this boot, not set in `BATT_CAPACITY_MAH`.
+    pub capacity_learned: bool,
     pub cutoff_reason: CutoffReason,
 }
 
@@ -65,6 +67,7 @@ impl StatusFlags {
     pub const LOW_BATT_CRITICAL: u16 = 1 << 6;
     pub const UNCONFIGURED: u16 = 1 << 7;
     pub const SENSOR_FAULT: u16 = 1 << 8;
+    pub const CAPACITY_LEARNED: u16 = 1 << 9;
     const REASON_SHIFT: u16 = 12;
 
     pub fn to_word(&self) -> u16 {
@@ -78,6 +81,7 @@ impl StatusFlags {
             | bit(self.low_batt_critical, Self::LOW_BATT_CRITICAL)
             | bit(self.unconfigured, Self::UNCONFIGURED)
             | bit(self.sensor_fault, Self::SENSOR_FAULT)
+            | bit(self.capacity_learned, Self::CAPACITY_LEARNED)
             | (self.cutoff_reason.code() as u16) << Self::REASON_SHIFT
     }
 
@@ -94,6 +98,7 @@ impl StatusFlags {
             low_batt_critical: bit(Self::LOW_BATT_CRITICAL),
             unconfigured: bit(Self::UNCONFIGURED),
             sensor_fault: bit(Self::SENSOR_FAULT),
+            capacity_learned: bit(Self::CAPACITY_LEARNED),
             cutoff_reason: CutoffReason::from_code((word >> Self::REASON_SHIFT) as u8)
                 .unwrap_or_default(),
         }
@@ -185,9 +190,10 @@ mod tests {
             low_batt_critical: true,
             unconfigured: true,
             sensor_fault: true,
+            capacity_learned: true,
             cutoff_reason: CutoffReason::Lm5060Fault,
         };
-        assert_eq!(all.to_word(), 0x41FF);
+        assert_eq!(all.to_word(), 0x43FF);
         assert_eq!(StatusFlags::default().to_word(), 0);
     }
 
