@@ -240,6 +240,8 @@ pub struct LineBuffer<const N: usize> {
     overflow: bool,
     /// The previous call returned a line; clear before storing more.
     returned: bool,
+    /// The previous byte was `\r`: a `\n` now completes a `\r\n` pair, not a second line.
+    after_cr: bool,
 }
 
 /// A line was longer than the buffer.
@@ -253,18 +255,23 @@ impl<const N: usize> LineBuffer<N> {
             len: 0,
             overflow: false,
             returned: false,
+            after_cr: false,
         }
     }
 
-    /// Adds one byte; returns the line (without `\n`) when this byte ends one.
+    /// Adds one byte; returns the line (without its end) when this byte ends one.
+    ///
+    /// A line ends at `\r` or `\n`: a WCB ends what it forwards with `\r` alone. The `\n` of a
+    /// `\r\n` pair is skipped, so it doesn't end a second, empty line.
     pub fn push(&mut self, byte: u8) -> Option<Result<&[u8], Overflow>> {
         if self.returned {
             self.len = 0;
             self.returned = false;
         }
+        let pair_end = core::mem::replace(&mut self.after_cr, byte == b'\r') && byte == b'\n';
         match byte {
-            b'\r' => None,
-            b'\n' => {
+            b'\n' if pair_end => None,
+            b'\r' | b'\n' => {
                 self.returned = true;
                 if core::mem::take(&mut self.overflow) {
                     Some(Err(Overflow))
@@ -709,7 +716,7 @@ mod tests {
     fn line_buffer_splits_lines() {
         let mut lb = LineBuffer::<16>::new();
         let mut lines = Vec::new();
-        for &b in b"INFO\r\nGET X\n\n" {
+        for &b in b"INFO\nGET X\n\n" {
             if let Some(r) = lb.push(b) {
                 lines.push(r.map(|l| l.to_vec()));
             }
@@ -717,6 +724,53 @@ mod tests {
         assert_eq!(
             lines,
             vec![Ok(b"INFO".to_vec()), Ok(b"GET X".to_vec()), Ok(Vec::new())]
+        );
+    }
+
+    fn lines<const N: usize>(input: &[u8]) -> Vec<Result<Vec<u8>, Overflow>> {
+        let mut lb = LineBuffer::<N>::new();
+        input
+            .iter()
+            .filter_map(|&b| lb.push(b).map(|r| r.map(|l| l.to_vec())))
+            .collect()
+    }
+
+    #[test]
+    fn line_buffer_ends_a_line_at_cr_alone() {
+        // How a WCB forwards: `\r` only.
+        assert_eq!(
+            lines::<16>(b"INFO\rGET X\r"),
+            vec![Ok(b"INFO".to_vec()), Ok(b"GET X".to_vec())]
+        );
+    }
+
+    #[test]
+    fn line_buffer_skips_the_lf_of_a_crlf_pair() {
+        assert_eq!(
+            lines::<16>(b"INFO\r\nSAVE\r\n"),
+            vec![Ok(b"INFO".to_vec()), Ok(b"SAVE".to_vec())]
+        );
+        // Only the `\n` straight after a `\r`: a blank line after the pair still ends one.
+        assert_eq!(
+            lines::<16>(b"INFO\r\n\r"),
+            vec![Ok(b"INFO".to_vec()), Ok(Vec::new())]
+        );
+        // `\n\r` is two line ends.
+        assert_eq!(
+            lines::<16>(b"INFO\n\r"),
+            vec![Ok(b"INFO".to_vec()), Ok(Vec::new())]
+        );
+    }
+
+    #[test]
+    fn line_buffer_overflow_ends_at_either_line_end() {
+        assert_eq!(
+            lines::<4>(b"TOOLONG\rOK\r"),
+            vec![Err(Overflow), Ok(b"OK".to_vec())]
+        );
+        assert_eq!(
+            lines::<4>(b"TOOLONG\r\nOK\r\n"),
+            vec![Err(Overflow), Ok(b"OK".to_vec())]
         );
     }
 
