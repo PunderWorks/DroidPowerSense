@@ -14,6 +14,8 @@ pub mod circuit;
 pub mod controller;
 pub mod dronecan;
 pub mod ina237;
+pub mod latch;
+pub mod liveness;
 pub mod low_battery;
 pub mod params;
 pub mod preset;

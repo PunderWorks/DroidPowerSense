@@ -86,7 +86,7 @@ pub fn unique_id() -> [u8; 16] {
 pub fn cutoff() -> CommandResult {
     let (result, events) = with(|c| {
         let out = c.command_cutoff();
-        cutoff::drive(c.cutoff_output());
+        cutoff::apply(c);
         out
     });
     emit(events);
@@ -95,13 +95,13 @@ pub fn cutoff() -> CommandResult {
 
 /// Clears a cutoff or LM5060 fault: PWR_CUTOFF high for [`RESTORE_PULSE`], then low.
 pub async fn restore() {
-    cutoff::hold_high(true);
+    cutoff::pulse(true);
     cutoff::drive(true);
     Timer::after(RESTORE_PULSE).await;
     let events = with(|c| c.restore(now_ms()));
     emit(events);
-    cutoff::hold_high(false);
-    with(|c| cutoff::drive(c.cutoff_output()));
+    cutoff::pulse(false);
+    with(|c| cutoff::apply(c));
 }
 
 /// Applies a parameter the host has changed.

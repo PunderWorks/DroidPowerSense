@@ -14,6 +14,7 @@
 //! - **Restore** is the only way back, by command or by cycling the remote switch: no automatic
 //!   retry.
 
+use crate::latch::Latched;
 use crate::status::{CutoffReason, Event, StatusFlags};
 
 #[derive(Clone, Copy, Debug)]
@@ -62,6 +63,25 @@ impl CutoffController {
 
     pub fn regen(&self) -> bool {
         self.regen
+    }
+
+    /// The state to keep across a reset ([`crate::latch`]).
+    pub fn latched(&self) -> Latched {
+        Latched {
+            cutoff: self.asserted.then_some(self.reason),
+            pending: self.pending,
+        }
+    }
+
+    /// After a reset: carries on with the cutoff the board had, without new events. A held
+    /// cutoff waits for regen again, starting from regen, since current isn't known yet.
+    pub fn resume(&mut self, latched: &Latched) {
+        if let Some(reason) = latched.cutoff {
+            self.assert(reason);
+        } else if let Some(reason) = latched.pending {
+            self.pending = Some(reason);
+            self.regen = true;
+        }
     }
 
     /// The ALERT interrupt has already driven PWR_CUTOFF high. Records it and returns the event.
@@ -166,6 +186,54 @@ mod tests {
     use super::*;
 
     const AFTER_SOFT_START: u64 = CutoffController::SOFT_START_MS;
+
+    #[test]
+    fn latched_cutoff_survives_a_reset() {
+        let mut c = CutoffController::new(0);
+        c.overcurrent_tripped(45_000);
+        let latched = c.latched();
+        assert_eq!(latched.cutoff, Some(CutoffReason::Overcurrent));
+
+        let mut after = CutoffController::new(0);
+        after.resume(&latched);
+        assert!(after.cutoff_output());
+        assert_eq!(after.reason(), CutoffReason::Overcurrent);
+        // Still off until a restore.
+        for t in (0..5_000).step_by(50) {
+            assert_eq!(after.update(t, 0, true), None);
+        }
+        assert!(after.cutoff_output());
+        assert!(after.restore(5_000).is_some());
+        assert!(!after.cutoff_output());
+        assert!(after.latched().is_empty());
+    }
+
+    #[test]
+    fn a_held_cutoff_survives_a_reset_and_still_waits_for_regen() {
+        let mut c = CutoffController::new(0);
+        c.update(AFTER_SOFT_START, -2_000, false);
+        assert!(c.request_cutoff(CutoffReason::Command).is_some());
+        let latched = c.latched();
+        assert_eq!(latched.cutoff, None);
+        assert_eq!(latched.pending, Some(CutoffReason::Command));
+
+        let mut after = CutoffController::new(0);
+        after.resume(&latched);
+        assert!(!after.cutoff_output(), "not during regen");
+        after.update(100, 0, false);
+        assert!(!after.cutoff_output(), "regen must stay clear for 200 ms");
+        after.update(300, 0, false);
+        assert!(after.cutoff_output());
+        assert_eq!(after.reason(), CutoffReason::Command);
+    }
+
+    #[test]
+    fn nothing_latched_resumes_nothing() {
+        let mut c = CutoffController::new(0);
+        c.resume(&Latched::default());
+        assert!(!c.cutoff_output());
+        assert!(c.latched().is_empty());
+    }
 
     #[test]
     fn starts_with_the_load_on() {

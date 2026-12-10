@@ -39,6 +39,10 @@ references point to the files in [PCB/datasheets/](../PCB/datasheets/).
      output then soft-starts again (about 40–250 ms in simulation, longest at 32 V).
    - **Decided:** no automatic retry. A latched fault clears only on a `RESTORE` command or a power
      cycle of the remote switch ([firmware-design.md](firmware-design.md#protection)).
+   - **Resets:** the pull-down on PWR_CUTOFF turns the load on through any reset of the board. So
+     the firmware holds the IO1 pad high while the load is off, and keeps the cutoff state in RTC
+     memory: a firmware cutoff survives a watchdog or software reset, but not a power cycle
+     ([firmware-design.md](firmware-design.md#resets)).
 
 ## Pin map (ESP32-C5-Zero-M)
 

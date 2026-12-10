@@ -176,6 +176,30 @@ healthier than it is.
 - **Low battery after a restore:** the low-battery logic starts again from its debounce. So a pack
   that's still critical counts down again.
 
+### Resets
+
+A firmware cutoff stands through a reset of the board: only `RESTORE` or a power cycle of the
+remote switch brings the load back, as *No automatic retry* requires.
+
+- **Which resets:** everything but a power-on reset. That covers the watchdog, a panic, a brownout,
+  `REBOOT`, RestartNode, and the USB reset when flashing. A power cycle of the remote switch powers
+  the board off, so it clears the cutoff.
+- **PWR_CUTOFF:** while the load is off, the firmware holds the IO1 pad high. A held pad keeps its
+  level through a reset and the boot, instead of falling to the pull-down's level and turning the
+  load on for the length of the boot.
+- **The cutoff state:** kept in RTC memory, with a checksum: the cutoff and its reason, and a
+  cutoff held for regen. At boot the board carries on from it, sending only `BOOT`; the status
+  flags show the cutoff and its reason. A held cutoff starts waiting for regen to end again.
+- **Low battery:** the monitor starts again after a reset. A pack still low counts down again, but
+  only if the load wasn't already off.
+
+### Watchdog
+
+The MWDT on TIMG1 resets the board 5 s after it was last fed. The firmware feeds it only while
+each periodic task (the sampler every 20 ms; the serial and CAN publishers at least once a
+second) has checked in within 3 s, so one stuck task resets the board, not just a stuck
+scheduler. The overcurrent cutoff doesn't depend on any task: it is in hardware (ETM).
+
 ### Lit switch LED (IO12)
 
 | Pattern | Meaning |

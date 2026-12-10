@@ -9,6 +9,7 @@
 //! - [`uart`]: the serial protocol on J8.
 //! - [`can`]: DroneCAN at 1 Mbps.
 //! - [`storage`]: the parameters in flash.
+//! - [`watchdog`]: resets the board if a task stops; the cutoff state carries over the reset.
 //!
 //! Logs go to the module's USB-C (USB-Serial-JTAG). Run it with `cargo flash`.
 
@@ -22,6 +23,7 @@ mod sampler;
 mod shared;
 mod storage;
 mod uart;
+mod watchdog;
 
 use core::sync::atomic::Ordering;
 
@@ -38,6 +40,7 @@ use esp_hal::canfd::{CanFd, Config as CanConfig, Timing};
 use esp_hal::flash::{Config as FlashConfig, Flash};
 use esp_hal::gpio::{Input, InputConfig, Io, Level, Output, OutputConfig};
 use esp_hal::i2c::master::{Config as I2cConfig, I2c};
+use esp_hal::rtc_cntl::SocResetReason;
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::uart::Uart;
@@ -64,10 +67,28 @@ async fn main(spawner: Spawner) -> ! {
     let timg0 = TimerGroup::new(p.TIMG0);
     esp_rtos::start(timg0.timer0);
 
-    info!("DroidPowerSense {}", env!("CARGO_PKG_VERSION"));
+    // A cutoff from before a reset stands until RESTORE or a power cycle of the remote switch.
+    let reset_reason = esp_hal::system::reset_reason();
+    let latched =
+        cutoff::latched_at_boot(matches!(reset_reason, Some(SocResetReason::ChipPowerOn)));
 
-    // IO1 PWR_CUTOFF: high = load off. Low keeps the load on, as the pull-down did through boot.
-    let pwr_cutoff = Output::new(p.GPIO1, Level::Low, OutputConfig::default());
+    // IO1 PWR_CUTOFF: high = load off. Low keeps the load on, as the pull-down did through boot,
+    // unless a cutoff carried over the reset. Its pad is held while high, so after a reset it may
+    // still be held: set the level, then take or release the hold to match.
+    let mut pwr_cutoff = Output::new(
+        p.GPIO1,
+        Level::from(latched.cutoff.is_some()),
+        OutputConfig::default(),
+    );
+    pwr_cutoff.set_pad_hold(latched.cutoff.is_some());
+
+    info!(
+        "DroidPowerSense {}, reset: {reset_reason:?}",
+        env!("CARGO_PKG_VERSION")
+    );
+    if !latched.is_empty() {
+        warn!("cutoff carried over the reset: {latched:?}");
+    }
     // IO12 lit remote-switch LED: on, as its pull-up leaves it.
     let switch_led = Output::new(p.GPIO12, Level::High, OutputConfig::default());
     // IO0 PWR_PGOOD (low = load on and OK) and IO4 INA_ALERT (active low) have board pull-ups.
@@ -102,7 +123,9 @@ async fn main(spawner: Spawner) -> ! {
     let node_id = circuit.node_id(params.can_node_id);
     shared::NODE_ID.store(node_id, Ordering::Relaxed);
     info!("circuit {}, CAN node ID {node_id}", circuit.number());
-    shared::init(Controller::new(circuit, params, shared::now_ms()));
+    let mut controller = Controller::new(circuit, params, shared::now_ms());
+    controller.resume(&latched);
+    shared::init(controller);
 
     // The overcurrent path: ALERT (IO4) falling sets PWR_CUTOFF (IO1) high in hardware (ETM), and
     // the interrupt records it.
@@ -177,6 +200,8 @@ async fn main(spawner: Spawner) -> ! {
         adc,
         pgood,
     };
+    watchdog::watch(watchdog::Task::Sampler);
+    watchdog::watch(watchdog::Task::SerialTx);
     spawner.spawn(sampler::run(sampler).unwrap());
     spawner.spawn(sampler::led(switch_led).unwrap());
     spawner.spawn(uart::rx(uart_rx, uart_tx).unwrap());
@@ -185,10 +210,13 @@ async fn main(spawner: Spawner) -> ! {
         let (can_rx, can_tx) = CAN.init(can).split();
         let can_tx = can::init_tx(can_tx);
         spawner.spawn(can::rx(can_rx, can_tx).unwrap());
+        watchdog::watch(watchdog::Task::CanTx);
         spawner.spawn(can::publisher(can_tx, can_events).unwrap());
     }
 
-    let reset_reason = esp_hal::system::reset_reason().map_or(0, |r| r as u16);
+    spawner.spawn(watchdog::feeder(TimerGroup::new(p.TIMG1).wdt).unwrap());
+
+    let reset_reason = reset_reason.map_or(0, |r| r as u16);
     shared::emit_one(Event::Boot { reset_reason });
 
     loop {

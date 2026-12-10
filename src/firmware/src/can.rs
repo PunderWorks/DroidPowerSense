@@ -27,6 +27,7 @@ use log::{info, warn};
 use static_cell::StaticCell;
 
 use crate::shared::{self, EventSubscriber};
+use crate::watchdog;
 
 /// Set while transmits fail, so the log reports the change rather than every frame.
 static FAILING: AtomicBool = AtomicBool::new(false);
@@ -236,6 +237,7 @@ pub async fn publisher(tx: &'static Tx, mut events: EventSubscriber) {
     let mut event_tid = TransferId::default();
     info!("DroneCAN node {}", shared::node_id());
     loop {
+        watchdog::beat(watchdog::Task::CanTx);
         let fast = shared::with(|c| c.params().can_fast_rate_hz);
         let deadline = [
             node_status.0.deadline(1),
