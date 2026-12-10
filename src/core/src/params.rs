@@ -245,18 +245,25 @@ impl Params {
     }
 }
 
-/// The saved form of [`Params`], for one flash record.
+/// The saved form of [`Params`], and the two flash slots that keep it.
 ///
-/// Layout: magic `DPSP`, a format version byte, a count, then per parameter its index (1 byte)
-/// and value (4 bytes little-endian: an `i32`, or an `f32`'s bits), then a CRC-32 of everything
-/// before it. Keyed by index so a later firmware with more parameters still reads an older record;
-/// a missing, unknown or out-of-range entry keeps its default.
+/// Record layout: magic `DPSP`, a format version byte, a count, a save sequence number (u32
+/// little-endian; version 2 on), then per parameter its index (1 byte) and value (4 bytes
+/// little-endian: an `i32`, or an `f32`'s bits), then a CRC-32 of everything before it. Keyed by
+/// index so a later firmware with more parameters still reads an older record; a missing, unknown
+/// or out-of-range entry keeps its default.
+///
+/// Slots: each save goes to the slot not holding the newest record, so losing power mid-save
+/// leaves the previous record intact.
 pub mod storage {
+
     use super::{DEFS, Kind, ParamId, Params, Value};
 
     const MAGIC: [u8; 4] = *b"DPSP";
-    const VERSION: u8 = 1;
-    const HEADER: usize = 6;
+    /// 2 adds the sequence number; 1 (no sequence number) still loads.
+    const VERSION: u8 = 2;
+    const HEADER_V1: usize = 6;
+    const HEADER: usize = 10;
     const ENTRY: usize = 5;
 
     /// Bytes [`encode`] needs.
@@ -270,12 +277,22 @@ pub mod storage {
         UnknownVersion,
     }
 
-    /// Writes `params`; returns the record length, or `None` if `buf` is under [`SIZE`].
-    pub fn encode(params: &Params, buf: &mut [u8]) -> Option<usize> {
+    /// A decoded record.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Record {
+        pub params: Params,
+        /// Counts saves; the higher of two records is the newer.
+        pub seq: u32,
+    }
+
+    /// Writes `params` as save number `seq`; returns the record length, or `None` if `buf` is
+    /// under [`SIZE`].
+    pub fn encode(params: &Params, seq: u32, buf: &mut [u8]) -> Option<usize> {
         let buf = buf.get_mut(..SIZE)?;
         buf[..4].copy_from_slice(&MAGIC);
         buf[4] = VERSION;
         buf[5] = DEFS.len() as u8;
+        buf[6..HEADER].copy_from_slice(&seq.to_le_bytes());
         for (i, def) in DEFS.iter().enumerate() {
             let at = HEADER + i * ENTRY;
             let raw = match params.get(def.id) {
@@ -291,21 +308,27 @@ pub mod storage {
     }
 
     /// Reads a record. Entries that don't fit the current table are skipped (left at default).
-    pub fn decode(bytes: &[u8]) -> Result<Params, LoadError> {
-        if bytes.len() < HEADER || bytes[..4] != MAGIC {
+    pub fn decode(bytes: &[u8]) -> Result<Record, LoadError> {
+        if bytes.len() < HEADER_V1 || bytes[..4] != MAGIC {
             return Err(LoadError::NoRecord);
         }
-        if bytes[4] != VERSION {
-            return Err(LoadError::UnknownVersion);
-        }
-        let len = HEADER + bytes[5] as usize * ENTRY + 4;
+        let header = match bytes[4] {
+            1 => HEADER_V1,
+            VERSION => HEADER,
+            _ => return Err(LoadError::UnknownVersion),
+        };
+        let len = header + bytes[5] as usize * ENTRY + 4;
         let record = bytes.get(..len).ok_or(LoadError::Corrupt)?;
         let (body, crc) = record.split_at(len - 4);
         if crc32(body).to_le_bytes() != crc {
             return Err(LoadError::Corrupt);
         }
+        let seq = match body[6..header] {
+            [a, b, c, d] => u32::from_le_bytes([a, b, c, d]),
+            _ => 0,
+        };
         let mut params = Params::default();
-        let (entries, _) = body[HEADER..].as_chunks::<ENTRY>();
+        let (entries, _) = body[header..].as_chunks::<ENTRY>();
         for &[index, b0, b1, b2, b3] in entries {
             let Some(id) = ParamId::from_index(index as usize) else {
                 continue;
@@ -317,15 +340,73 @@ pub mod storage {
             };
             let _ = params.set(id, value);
         }
-        Ok(params)
+        Ok(Record { params, seq })
     }
 
-    /// The saved parameters, or the defaults if there's no valid record.
-    pub fn load_or_default(bytes: &[u8]) -> (Params, Result<(), LoadError>) {
-        match decode(bytes) {
-            Ok(p) => (p, Ok(())),
-            Err(e) => (Params::default(), Err(e)),
+    /// Where the next save goes, and its sequence number.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Slots {
+        /// 0 or 1.
+        pub next: usize,
+        pub seq: u32,
+    }
+
+    impl Slots {
+        /// Call after a save to [`Slots::next`] succeeds. After a failed save, try the same slot
+        /// again: the other still holds the last good record.
+        pub fn saved(&mut self) {
+            self.next ^= 1;
+            self.seq = self.seq.wrapping_add(1);
         }
+    }
+
+    /// What [`load`] found.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Loaded {
+        /// The newest valid record's parameters, or the defaults.
+        pub params: Params,
+        /// Why there was no valid record. A slot that failed while the other loaded isn't an
+        /// error: it is where the next save goes.
+        pub result: Result<(), LoadError>,
+        pub slots: Slots,
+    }
+
+    /// Loads the newer valid record of the two slots.
+    pub fn load(slots: [&[u8]; 2]) -> Loaded {
+        let [a, b] = slots.map(decode);
+        let newest = match (a, b) {
+            (Ok(a), Ok(b)) if newer(b.seq, a.seq) => Some((1, b)),
+            (Ok(a), _) => Some((0, a)),
+            (_, Ok(b)) => Some((1, b)),
+            _ => None,
+        };
+        match newest {
+            Some((slot, record)) => Loaded {
+                params: record.params,
+                result: Ok(()),
+                slots: Slots {
+                    next: slot ^ 1,
+                    seq: record.seq.wrapping_add(1),
+                },
+            },
+            None => {
+                let errors = [a, b].map(|r| r.err());
+                let error = [LoadError::Corrupt, LoadError::UnknownVersion]
+                    .into_iter()
+                    .find(|e| errors.contains(&Some(*e)))
+                    .unwrap_or(LoadError::NoRecord);
+                Loaded {
+                    params: Params::default(),
+                    result: Err(error),
+                    slots: Slots::default(),
+                }
+            }
+        }
+    }
+
+    /// `a` is a later save than `b`, allowing for the counter wrapping.
+    fn newer(a: u32, b: u32) -> bool {
+        (a.wrapping_sub(b) as i32) > 0
     }
 
     /// CRC-32 (IEEE 802.3, reflected, poly 0xEDB88320).
@@ -363,39 +444,50 @@ pub mod storage {
             assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
         }
 
+        fn encoded(params: &Params, seq: u32) -> [u8; SIZE] {
+            let mut buf = [0u8; SIZE];
+            assert_eq!(encode(params, seq, &mut buf), Some(SIZE));
+            buf
+        }
+
         #[test]
         fn round_trip() {
-            let mut buf = [0u8; SIZE];
-            assert_eq!(encode(&custom(), &mut buf), Some(SIZE));
-            assert_eq!(decode(&buf), Ok(custom()));
-            assert_eq!(load_or_default(&buf), (custom(), Ok(())));
+            let buf = encoded(&custom(), 7);
+            assert_eq!(
+                decode(&buf),
+                Ok(Record {
+                    params: custom(),
+                    seq: 7
+                })
+            );
         }
 
         #[test]
         fn trailing_bytes_are_ignored() {
             // A flash read returns the whole sector; erased flash is 0xFF.
             let mut buf = [0xFFu8; 256];
-            encode(&custom(), &mut buf).unwrap();
-            assert_eq!(decode(&buf), Ok(custom()));
+            encode(&custom(), 1, &mut buf).unwrap();
+            assert_eq!(decode(&buf).unwrap().params, custom());
         }
 
         #[test]
         fn small_buffer() {
-            assert_eq!(encode(&custom(), &mut [0u8; SIZE - 1]), None);
+            assert_eq!(encode(&custom(), 0, &mut [0u8; SIZE - 1]), None);
         }
 
         #[test]
         fn erased_flash_gives_defaults() {
-            let (p, r) = load_or_default(&[0xFF; 64]);
-            assert_eq!(p, Params::default());
-            assert_eq!(r, Err(LoadError::NoRecord));
+            let erased = [0xFF; 64];
+            let loaded = load([&erased, &erased]);
+            assert_eq!(loaded.params, Params::default());
+            assert_eq!(loaded.result, Err(LoadError::NoRecord));
+            assert_eq!(loaded.slots, Slots::default());
             assert_eq!(decode(&[]), Err(LoadError::NoRecord));
         }
 
         #[test]
         fn corruption_is_detected() {
-            let mut buf = [0u8; SIZE];
-            encode(&custom(), &mut buf).unwrap();
+            let buf = encoded(&custom(), 3);
             for i in 4..SIZE {
                 let mut bad = buf;
                 bad[i] ^= 0x10;
@@ -410,10 +502,81 @@ pub mod storage {
 
         #[test]
         fn unknown_version() {
-            let mut buf = [0u8; SIZE];
-            encode(&custom(), &mut buf).unwrap();
-            buf[4] = 2;
+            let mut buf = encoded(&custom(), 0);
+            buf[4] = 3;
             assert_eq!(decode(&buf), Err(LoadError::UnknownVersion));
+        }
+
+        #[test]
+        fn saves_alternate_slots_and_the_newest_loads() {
+            let mut flash = [[0xFFu8; SIZE]; 2];
+            let mut slots = load([&flash[0], &flash[1]]).slots;
+            for preset in 1..=5 {
+                let mut p = Params::default();
+                p.set(ParamId::BattPreset, Value::Int(preset)).unwrap();
+                encode(&p, slots.seq, &mut flash[slots.next]).unwrap();
+                slots.saved();
+                let loaded = load([&flash[0], &flash[1]]);
+                assert_eq!(loaded.params.batt_preset, preset as u8);
+                assert_eq!(loaded.result, Ok(()));
+                assert_eq!(loaded.slots, slots, "the next save goes to the older slot");
+            }
+        }
+
+        #[test]
+        fn a_save_cut_short_keeps_the_previous_record() {
+            let mut flash = [encoded(&custom(), 4), [0xFF; SIZE]];
+            let slots = load([&flash[0], &flash[1]]).slots;
+            assert_eq!(slots.next, 1);
+            // Power fails partway through writing slot 1: its erase finished, the write didn't.
+            let newer = encoded(&Params::default(), slots.seq);
+            flash[1][..SIZE / 2].copy_from_slice(&newer[..SIZE / 2]);
+            let loaded = load([&flash[0], &flash[1]]);
+            assert_eq!(loaded.params, custom());
+            assert_eq!(loaded.result, Ok(()));
+            assert_eq!(loaded.slots.next, 1, "the next save retries slot 1");
+        }
+
+        #[test]
+        fn both_slots_bad() {
+            let mut corrupt = encoded(&custom(), 1);
+            corrupt[SIZE - 1] ^= 1;
+            let erased = [0xFF; SIZE];
+            let loaded = load([&erased, &corrupt]);
+            assert_eq!(loaded.params, Params::default());
+            assert_eq!(loaded.result, Err(LoadError::Corrupt));
+        }
+
+        #[test]
+        fn the_sequence_number_may_wrap() {
+            let older = encoded(&Params::default(), u32::MAX);
+            let newer = encoded(&custom(), 0);
+            let loaded = load([&newer, &older]);
+            assert_eq!(loaded.params, custom());
+            assert_eq!(loaded.slots, Slots { next: 1, seq: 1 });
+        }
+
+        #[test]
+        fn a_version_1_record_still_loads() {
+            let v1 = record_v1(&[(0, 3i32.to_le_bytes())]);
+            assert_eq!(decode(&v1).unwrap().seq, 0);
+            let loaded = load([&v1, &[0xFF; SIZE]]);
+            assert_eq!(loaded.params.batt_preset, 3);
+            assert_eq!(loaded.slots, Slots { next: 1, seq: 1 });
+        }
+
+        /// A version 1 record (no sequence number), built by hand.
+        fn record_v1(entries: &[(u8, [u8; 4])]) -> Vec<u8> {
+            let mut v = b"DPSP".to_vec();
+            v.push(1);
+            v.push(entries.len() as u8);
+            for (i, raw) in entries {
+                v.push(*i);
+                v.extend_from_slice(raw);
+            }
+            let crc = crc32(&v);
+            v.extend_from_slice(&crc.to_le_bytes());
+            v
         }
 
         /// Builds a record by hand from (index, raw value) entries.
@@ -421,6 +584,7 @@ pub mod storage {
             let mut v = b"DPSP".to_vec();
             v.push(VERSION);
             v.push(entries.len() as u8);
+            v.extend_from_slice(&0u32.to_le_bytes());
             for (i, raw) in entries {
                 v.push(*i);
                 v.extend_from_slice(raw);
@@ -433,11 +597,13 @@ pub mod storage {
         #[test]
         fn older_and_newer_records() {
             // An older record with only BATT_PRESET: the rest default.
-            let p = decode(&record(&[(0, 3i32.to_le_bytes())])).unwrap();
+            let p = decode(&record(&[(0, 3i32.to_le_bytes())])).unwrap().params;
             assert_eq!(p.batt_preset, 3);
             assert_eq!(p.oc_limit_a, 40.0);
             // A newer record with an index this firmware doesn't know: skipped.
-            let p = decode(&record(&[(0, 4i32.to_le_bytes()), (200, [1, 2, 3, 4])])).unwrap();
+            let p = decode(&record(&[(0, 4i32.to_le_bytes()), (200, [1, 2, 3, 4])]))
+                .unwrap()
+                .params;
             assert_eq!(p.batt_preset, 4);
         }
 
@@ -447,7 +613,8 @@ pub mod storage {
                 (0, 99i32.to_le_bytes()),
                 (2, 500.0f32.to_bits().to_le_bytes()),
             ]))
-            .unwrap();
+            .unwrap()
+            .params;
             assert_eq!(p, Params::default());
         }
     }
