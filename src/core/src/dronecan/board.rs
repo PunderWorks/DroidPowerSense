@@ -94,7 +94,7 @@ pub struct BatteryReading {
     pub average_power_mw: i32,
     /// From the battery estimator; `None` when unconfigured.
     pub percent: Option<u8>,
-    /// `BATT_CAPACITY_MAH`; 0 = unknown.
+    /// The capacity in use, configured or learned; 0 = unknown.
     pub capacity_mah: u32,
 }
 

@@ -100,6 +100,7 @@ pub struct BatteryLine<'a> {
     pub preset: Option<&'a Preset>,
     pub soc: Option<u8>,
     pub rest_mv: u32,
+    /// The capacity in use, configured or learned (`CAPACITY_LEARNED` says which); 0 = unknown.
     pub capacity_mah: u32,
     pub used_mah: i32,
     pub resistance_mohm: u32,
