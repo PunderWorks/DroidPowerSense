@@ -450,13 +450,19 @@ uint8[<=31] name       # Empty when index >= count
 
 ## Serial
 
-UART1, 8N1, `SERIAL_BAUD` (115200 by default), through the J8 header. One line per message,
-terminated with `\n`. A received `\r` is ignored.
+UART1, 8N1, `SERIAL_BAUD` (115200 by default), through the J8 header. One line per message. The
+board ends its lines with `\n`. A received line ends at `\r` or `\n`; the `\n` of a `\r\n` pair
+is skipped. A received line longer than the buffer is dropped whole, through whichever line end
+comes first.
 
 - **Board to host:** `$DPS,<type>,<fields...>*HH`. HH is an NMEA-style checksum: the XOR of every
   byte between `$` and `*`, as two uppercase hex digits.
 - **Host to board:** commands as plain words. A trailing `*HH` is optional. If one is present it must
   match, or the command is rejected with `ERR,<cmd>,CHECKSUM`.
+- **Behind a WCB:** Amidala can reach a board through a WCB serial port (the WCB forwards its lines
+  to Amidala, and Amidala sends commands as `;S<port>,<cmd>`). The WCB ends what it forwards with
+  `\r` alone, which is why `\r` ends a line. Board N behind a WCB must be circuit N (IO7 jumper),
+  and `SERIAL_BAUD` must match the WCB port's baud: Amidala can't change it.
 - **Formats:** fields are comma-separated, and names never contain commas. Voltages are in mV,
   currents in mA, and flags in 4-digit hex.
 
