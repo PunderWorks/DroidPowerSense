@@ -2,7 +2,7 @@
 
 An inline battery power switch, protection and telemetry board for droid builds. It sits between the
 battery and the rest of the droid, switches the main power from a small remote switch, protects the
-droid's electronics, and reports battery voltage and current over CAN FD and UART.
+droid's electronics, and reports battery voltage and current over CAN (DroneCAN) and UART.
 
 <p align="center">
   <img src="PCB/assets/DroidPowerSense-v1.1-front.png" alt="DroidPowerSense v1.1, front, blue solder mask: XT60 in and out along the top, the ESP32-C5 module in the middle, the remote-switch header with R28 above it on the left, CAN, UART and jumpers on the right" width="49%">
@@ -28,7 +28,7 @@ socketed ESP32-C5-Zero module:
   over-voltage cutoff, and an overcurrent / short-circuit trip. The turn-on is soft-started so large
   motor-controller capacitors don't cause a current spike.
 - **Telemetry:** battery voltage (readable even with the load switched off), load voltage and
-  current (±164 A range, 5 mA resolution), reported over **CAN FD** (daisy-chainable) and a
+  current (±164 A range, 5 mA resolution), reported over **CAN** (DroneCAN on classic CAN 2.0B, daisy-chainable) and a
   level-shifted **UART** (3.3 V or 5 V).
 - **Lit remote switches:** supports plain switches and switches with a built-in light that is on
   whenever the droid is on. Firmware can blink it.
@@ -40,7 +40,7 @@ socketed ESP32-C5-Zero module:
 ```
 Battery ── XT60 lead with in-line blade fuse (30 A) ─▶ BAT IN [ DroidPowerSense ] LOAD OUT ─▶ droid fuse box ── motor controllers / electronics
                                                           │      │     │
-                                         remote switch ───┘      │     └── CAN FD in / out (daisy chain)
+                                         remote switch ───┘      │     └── CAN in / out (daisy chain)
                                                                  └──────── UART (3.3 V or 5 V)
 ```
 
@@ -66,7 +66,7 @@ Battery ── XT60 lead with in-line blade fuse (30 A) ─▶ BAT IN [ DroidPow
 | Current / voltage sensing | TI INA237 on a 1 mΩ shunt: ±164 A range, 5 mA resolution; also measures the LOAD OUT voltage |
 | Battery voltage sensing | ESP32-C5 ADC through a ÷ 11 divider |
 | MCU | Waveshare ESP32-C5-Zero-M (Wi-Fi 6, BLE 5, CAN FD), on 2.54 mm sockets |
-| Comms | CAN FD (TI TCAN334G, 2 × 3-pin JST-XH with bus ground, jumper termination); UART (3-pin JST-XH with ground, 3.3 V / 5 V) |
+| Comms | CAN, run as classic CAN 2.0B at 1 Mbit/s (TI TCAN334G, FD-capable; 2 × 3-pin JST-XH with bus ground, jumper termination); UART (3-pin JST-XH with ground, 3.3 V / 5 V) |
 | Board | 76 × 58 mm, 4 layers, 1.6 mm, 1 oz copper, components on one side |
 | Mounting | 4 × M3 holes |
 
@@ -127,8 +127,8 @@ Always connect battery negative through the XT60s.
 | Area | Status |
 |---|---|
 | Hardware design | Complete and reviewed: all design and layout checks pass, power stage verified in simulation |
-| PCB | v1.0 routed and reviewed for fab: 76 × 58 mm on 4 layers (moved from 70 × 50 mm on 6 layers, cheaper to fab) with 3-pin CAN/UART connectors. DRC and all design checks clean; fab files in [`PCB/production/`](PCB/production/). The renders above are of the earlier 6-layer layout until they are re-rendered. |
-| Firmware | Not started (Rust on the ESP32-C5). Requirements captured in [docs/firmware-requirements.md](docs/firmware-requirements.md). |
+| PCB | 76 × 58 mm on 4 layers (moved from 70 × 50 mm on 6 layers, cheaper to fab) with 3-pin CAN/UART connectors. DRC and all design checks clean; fab files in [`PCB/production/`](PCB/production/). First boards fabricated and hand-assembled (photos above). |
+| Firmware | In progress (Rust on the ESP32-C5). Done: workspace, ESP32-C5 bring-up, and the host-tested core logic (battery presets, level estimate, low-battery and cutoff policy). Next: DroneCAN, the serial protocol and saved settings, then integration. See [docs/firmware-requirements.md](docs/firmware-requirements.md) and [docs/firmware-design.md](docs/firmware-design.md). |
 | Bench testing | Not started. The first-board checklist is in [PCB/README.md](PCB/README.md#bench-checklist-first-board). |
 
 ## Repository layout
