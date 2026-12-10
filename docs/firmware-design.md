@@ -235,6 +235,16 @@ DroneCAN convention:
 - serial: `SAVE`;
 - ERASE / `DEFAULTS` restores the defaults.
 
+**Over DroneCAN:** `param.GetSet` finds a parameter by name, or by index when the name is empty
+(the index is the table order below). An unknown one gets an empty response. A value of the wrong
+type or out of range is ignored, and the response carries the unchanged value, so the client can
+see that it didn't take.
+
+**In flash:** one record, versioned and protected by a CRC-32, holding each parameter keyed by its
+index. A record from older firmware still loads: parameters it lacks keep their defaults, and
+unknown indexes or out-of-range values are skipped. With no valid record (new board, erased or
+corrupt flash), the board starts on the defaults: unconfigured, so it reports `UNCONFIGURED`.
+
 | Name | Type | Default | Range | Meaning |
 |---|---|---|---|---|
 | `BATT_PRESET` | int | 0 | 0–5 | Battery preset id; 0 = unconfigured |
@@ -372,24 +382,36 @@ terminated with `\n`. A received `\r` is ignored.
 | `$DPS,PARAM,<name>,<value>,<default>,<min>,<max>` | `GET` / `PARAMS` reply | One line per parameter |
 | `$DPS,INFO,<circuit>,<node_id>,<fw_version>,<hw_version>,<unique_id>` | `INFO` reply | |
 | `$DPS,OK,<cmd>[,<detail>]` | After a command | `CUTOFF` may reply `OK,CUTOFF,PENDING_REGEN` |
-| `$DPS,ERR,<cmd>,<reason>` | After a command | `UNKNOWN`, `BAD_VALUE`, `CHECKSUM`, `RANGE` |
+| `$DPS,ERR,<cmd>,<reason>` | After a command | `UNKNOWN`, `BAD_VALUE`, `CHECKSUM`, `RANGE`, `FLASH` |
 
 `chemistry` is `LIION`, `LIPO` or `LIFEPO4`.
+
+- **Unconfigured:** the `B` line sends preset id `0` and name `-`.
+- **`ERR` reasons:**
+  - `UNKNOWN`: an unknown command or parameter name.
+  - `BAD_VALUE`: missing or extra arguments, or a value that isn't a number of the parameter's
+    type (a decimal for an integer parameter).
+  - `RANGE`: outside the parameter's range.
+  - `FLASH`: the flash write failed.
+  - `CHECKSUM`: the trailing `*HH` doesn't match.
 
 ### Host to board
 
 | Command | Effect |
 |---|---|
 | `INFO` | Identity |
-| `PRESETS` | Lists the preset catalog |
-| `PARAMS` | Lists every parameter |
+| `PRESETS` | Lists the preset catalog: one `P` line each, then `OK,PRESETS` |
+| `PARAMS` | Lists every parameter: one `PARAM` line each, then `OK,PARAMS` |
 | `GET <name>` | One parameter |
 | `SET <name> <value>` | Sets a parameter (effective now; `SAVE` to keep). Replies with its `PARAM` line. |
 | `SAVE` | Saves parameters to flash |
-| `DEFAULTS` | Restores default parameters (then `SAVE`) |
+| `DEFAULTS` | Restores default parameters and replies `OK,DEFAULTS` (then `SAVE` to keep them) |
 | `CUTOFF` | Non-emergency cutoff |
 | `RESTORE` | Clears a cutoff or LM5060 fault |
 | `REBOOT` | Restarts the board |
+
+Command words and parameter names are case-insensitive. A command with no reply listed answers
+`OK,<cmd>` or `ERR,<cmd>,<reason>`.
 
 ## Configuration flow with Amidala
 
