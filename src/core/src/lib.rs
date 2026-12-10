@@ -11,12 +11,14 @@
 
 pub mod battery;
 pub mod circuit;
+pub mod controller;
 pub mod dronecan;
 pub mod ina237;
 pub mod low_battery;
 pub mod params;
 pub mod preset;
 pub mod protection;
+pub mod schedule;
 pub mod serial;
 pub mod status;
 pub mod vbat;

@@ -1,7 +1,7 @@
 //! INA237 over I²C: register reads and writes only. Register words and unit conversions come
 //! from `dps_core::ina237`, which is host-tested.
 
-use dps_core::ina237::{self, DiagFlags, Settings, reg};
+use dps_core::ina237::{self, Settings, reg};
 use esp_hal::{Blocking, i2c::master::I2c};
 
 // The fields are only read through `Debug`, in log messages.
@@ -25,7 +25,6 @@ pub struct Sample {
     pub vbus_mv: u32,
     pub current_ma: i32,
     pub die_temp_mc: i32,
-    pub diag: DiagFlags,
 }
 
 pub struct Ina237<'d> {
@@ -63,7 +62,19 @@ impl<'d> Ina237<'d> {
         self.write16(reg::SHUNT_CAL, s.shunt_cal())?;
         self.write16(reg::SOVL, s.sovl_for_limit_ma(overcurrent_limit_ma))?;
         self.write16(reg::DIAG_ALRT, ina237::DIAG_ALRT_CONFIG)?;
-        Ok(())
+        // After a software reset the INA237 keeps its state, possibly a latched alert.
+        self.clear_alert()
+    }
+
+    /// Rewrites the overcurrent limit (`OC_LIMIT_A` changed).
+    pub fn set_overcurrent_limit(&mut self, limit_ma: u32) -> Result<(), Error> {
+        let sovl = self.settings.sovl_for_limit_ma(limit_ma);
+        self.write16(reg::SOVL, sovl)
+    }
+
+    /// Reads DIAG_ALRT, which releases a latched ALERT.
+    pub fn clear_alert(&mut self) -> Result<(), Error> {
+        self.read16(reg::DIAG_ALRT).map(|_| ())
     }
 
     /// Reads the result registers. Reading DIAG_ALRT also clears a latched alert.
@@ -71,12 +82,12 @@ impl<'d> Ina237<'d> {
         let vbus = self.read16(reg::VBUS)?;
         let current = self.read16(reg::CURRENT)?;
         let temp = self.read16(reg::DIETEMP)?;
-        let diag = self.read16(reg::DIAG_ALRT)?;
+        // Releases a latched ALERT: the controller already holds an overcurrent cutoff.
+        self.read16(reg::DIAG_ALRT)?;
         Ok(Sample {
             vbus_mv: ina237::vbus_mv(vbus),
             current_ma: self.settings.current_ma(current),
             die_temp_mc: ina237::die_temp_mc(temp),
-            diag: DiagFlags::from_word(diag),
         })
     }
 }

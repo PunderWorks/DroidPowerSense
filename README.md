@@ -128,7 +128,7 @@ Always connect battery negative through the XT60s.
 |---|---|
 | Hardware design | Complete and reviewed: all design and layout checks pass, power stage verified in simulation |
 | PCB | 76 × 58 mm on 4 layers (moved from 70 × 50 mm on 6 layers, cheaper to fab) with 3-pin CAN/UART connectors. DRC and all design checks clean; fab files in [`PCB/production/`](PCB/production/). First boards fabricated and hand-assembled (photos above). |
-| Firmware | In progress (Rust on the ESP32-C5). Done: workspace, ESP32-C5 bring-up, and the host-tested core logic (battery presets, level estimate, low-battery and cutoff policy). Next: DroneCAN, the serial protocol and saved settings, then integration. See [docs/firmware-requirements.md](docs/firmware-requirements.md) and [docs/firmware-design.md](docs/firmware-design.md). |
+| Firmware | Written and host-tested, not yet run on hardware (Rust on the ESP32-C5): battery presets and level estimate, overcurrent, low-battery and regen-aware cutoff, DroneCAN and serial protocols, saved settings. Next: bring-up on the first board. See [docs/firmware-requirements.md](docs/firmware-requirements.md) and [docs/firmware-design.md](docs/firmware-design.md). |
 | Bench testing | Not started. The first-board checklist is in [PCB/README.md](PCB/README.md#bench-checklist-first-board). |
 
 ## Repository layout
@@ -144,7 +144,7 @@ Always connect battery negative through the XT60s.
 | [`scripts/spice/`](scripts/spice/README.md) | ngspice simulations of the power switch and UART level shifters, and an SOA checker |
 | [`docs/firmware-requirements.md`](docs/firmware-requirements.md) | What the firmware must do for the hardware, pin map and peripheral setup |
 | `ci/` | The pinned Stackup CLI and the PCB sync check used by CI |
-| `src/` | Firmware (Rust, ESP32-C5), not started yet |
+| `src/` | Firmware (Rust, ESP32-C5): `core/` holds the host-tested logic, `firmware/` the ESP32-C5 adapters |
 
 ## Working on the design
 
