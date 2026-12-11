@@ -145,6 +145,7 @@ Always connect battery negative through the XT60s.
 | [`PCB/libraries/`](PCB/libraries/) | Custom footprints and 3D models (XT60PW, socketed ESP32 module) |
 | [`scripts/spice/`](scripts/spice/README.md) | ngspice simulations of the power switch and UART level shifters, and an SOA checker |
 | [`docs/parts-to-buy.md`](docs/parts-to-buy.md) | The parts a builder buys and fits by hand, and which jumpers to fit |
+| [`docs/firmware-update-over-can.md`](docs/firmware-update-over-can.md) | Investigation: firmware updates over CAN (partition table, rollback, load safety, app descriptor) |
 | [`docs/firmware-requirements.md`](docs/firmware-requirements.md) | What the firmware must do for the hardware, pin map and peripheral setup |
 | `ci/` | The pinned Stackup CLI and the PCB sync check used by CI |
 | `src/` | Firmware (Rust, ESP32-C5): `core/` holds the host-tested logic, `firmware/` the ESP32-C5 adapters |
