@@ -1,0 +1,18 @@
+#
+# A text command for one node, in that board's own command language, exactly as on its serial
+# port (e.g. "BD:STOP" for the body controller). Never resent: a late answer is not a reason to
+# run a command twice. See docs/design.md, "Text commands".
+#
+
+uint8[<=120] text           # UTF-8, no line ending
+
+---
+
+uint8 RESULT_OK = 0
+uint8 RESULT_UNKNOWN = 1    # not a command this board knows
+uint8 RESULT_BUSY = 2       # can't run it now
+uint8 RESULT_REFUSED = 3    # not allowed now (e.g. motion while Safety says stop)
+uint8 RESULT_INVALID = 4    # a known command with a bad argument
+uint8 result
+
+uint8[<=100] reply          # optional text answer, for queries

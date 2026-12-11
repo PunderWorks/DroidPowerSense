@@ -1,0 +1,25 @@
+#
+# The droid controller's (Amidala's) motion permit. Broadcast at 10 Hz and at once on any change,
+# priority 0 (the highest). Four bytes, one frame.
+#
+# A board moves a group only while the controller's latest Safety is fresh (younger than
+# timeout_ms) and that group's bit in `stopped` is clear. Safety from any node other than the
+# configured controller is ignored. See docs/design.md, "Safety stop".
+#
+
+uint8 GROUP_DRIVE = 1       # foot motors
+uint8 GROUP_DOME = 2        # dome rotation
+uint8 GROUP_BODY = 4        # doors, arms, lifters
+uint8 GROUP_OTHER = 8       # anything else that moves
+uint8 GROUP_ALL = 255
+uint8 stopped               # groups that must not move
+
+uint8 REASON_NONE = 0
+uint8 REASON_ESTOP = 1
+uint8 REASON_REMOTE_LOST = 2
+uint8 REASON_POWER = 3      # low battery or a cutoff (DroidPowerSense)
+uint8 REASON_MOTORS_OFF = 4 # switched off by the operator
+uint8 REASON_UPDATE = 5     # a firmware update is running
+uint8 reason                # why; shown, not acted on
+
+uint16 timeout_ms           # stop everything if no Safety arrives for this long (boards clamp to 100-2000)
