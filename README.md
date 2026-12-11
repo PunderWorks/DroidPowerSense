@@ -72,7 +72,9 @@ Battery ── XT60 lead with in-line blade fuse (30 A) ─▶ BAT IN [ DroidPow
 
 ## Connectors and jumpers
 
-Every connector has its pin functions printed on the board next to each pin.
+Every connector has its pin functions printed on the board next to each pin. The connectors,
+headers, sockets and ESP32 module are hand-soldered or plugged in by the builder: see
+[docs/parts-to-buy.md](docs/parts-to-buy.md) for what to buy.
 
 | Ref | Silkscreen | Type | Pins / settings |
 |---|---|---|---|
@@ -142,6 +144,7 @@ Always connect battery negative through the XT60s.
 | [`PCB/datasheets/`](PCB/datasheets/) | Manufacturer datasheets, with source and hash in `manifest.json` |
 | [`PCB/libraries/`](PCB/libraries/) | Custom footprints and 3D models (XT60PW, socketed ESP32 module) |
 | [`scripts/spice/`](scripts/spice/README.md) | ngspice simulations of the power switch and UART level shifters, and an SOA checker |
+| [`docs/parts-to-buy.md`](docs/parts-to-buy.md) | The parts a builder buys and fits by hand, and which jumpers to fit |
 | [`docs/firmware-requirements.md`](docs/firmware-requirements.md) | What the firmware must do for the hardware, pin map and peripheral setup |
 | `ci/` | The pinned Stackup CLI and the PCB sync check used by CI |
 | `src/` | Firmware (Rust, ESP32-C5): `core/` holds the host-tested logic, `firmware/` the ESP32-C5 adapters |
