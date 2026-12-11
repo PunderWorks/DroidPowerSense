@@ -397,15 +397,21 @@ carries on; it doesn't wait for the bus.
 
 ### Vendor types
 
-IDs are taken from the vendor-specific ranges (messages 20000–20999, services 200–255), avoiding
-those used in the [DroneCAN DSDL repository](https://github.com/dronecan/DSDL).
+The source of truth for the `punderworks.*` types is
+[PunderCAN](https://github.com/PunderWorks/PunderCAN)'s `dsdl/punderworks/`, and its
+[`docs/ids.md`](https://github.com/PunderWorks/PunderCAN/blob/main/docs/ids.md) register assigns
+every PunderWorks ID. The power family's block is messages 20600–20619 and services 218–223; take a
+new ID from there, through a PunderCAN change. The four types below are frozen.
 
-The definitions are in [`dsdl/punderworks/power/`](../dsdl/punderworks/power/), the source of truth
-for both sides: Amidala generates its code from them with `dronecan_dsdlc`. The multi-frame
-transfer CRC is seeded with each type's data type signature, which is computed from its DSDL text,
-so a receiver with a different definition drops every multi-frame transfer of that type.
-`src/core/tests/dsdl_signatures.rs` recomputes the signatures from the `.uavcan` files on every
-test run, so the firmware's constants can't drift from them.
+[`dsdl/punderworks/`](../dsdl/punderworks/) here is an exact copy, pinned to the PunderCAN commit in
+[`dsdl/PUNDERCAN_COMMIT`](../dsdl/PUNDERCAN_COMMIT); CI fails if it differs. A type changes in
+PunderCAN first; DPS then bumps the pin and copies the folder in one PR. Amidala generates its code
+from PunderCAN, not from this copy.
+
+The multi-frame transfer CRC is seeded with each type's data type signature, which is computed
+from its DSDL text, so a receiver with a different definition drops every multi-frame transfer of
+that type. `src/core/tests/dsdl_signatures.rs` recomputes the signatures from the `.uavcan` files
+on every test run, so the firmware's constants can't drift from them.
 
 | ID | Type | Signature | Frames |
 |---|---|---|---|

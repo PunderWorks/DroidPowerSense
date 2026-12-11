@@ -20,9 +20,11 @@ before changing the hardware, and add to it rather than re-deciding something al
   (90 × 66 mm) are the earlier generators, kept for their helpers. `scripts/stitch_gnd.py` adds GND
   stitching and decoupling-cap ground vias (KiCad's Python; refill zones before and after; safe to
   rerun).
-- `dsdl/punderworks/` — the DroneCAN vendor types (`.uavcan`), shared with Amidala. Changing one
-  changes its data type signature: update the constant in `src/core/src/dronecan/types/` (the
-  `dsdl_signatures` test prints the new value) and tell the Amidala side to regenerate.
+- `dsdl/punderworks/` — the DroneCAN vendor types (`.uavcan`): an exact copy of
+  [PunderCAN](https://github.com/PunderWorks/PunderCAN)'s, pinned by `dsdl/PUNDERCAN_COMMIT` and
+  checked by CI. Never edit it here. A change starts in PunderCAN (its `docs/ids.md` assigns IDs);
+  then bump the pin, copy the folder, and update the constants in `src/core/src/dronecan/types/`
+  (the `dsdl_signatures` test prints new values) in one PR. Amidala generates from PunderCAN.
 - `standoff/` — the printable 10 mm mounting standoff (Fusion `.f3d` source, with STEP/STL exported
   from it).
 - `src/` — firmware (Rust, ESP32-C5), a Cargo workspace rooted at the repo's `Cargo.toml`:
@@ -52,7 +54,8 @@ KiCad schematics (there are none). Hardware work follows the `pcb-design` skill.
 - Source parts from Mouser and DigiKey first (LCSC numbers are recorded but JLCPCB is not the
   planned assembler). Connectors, headers and the ESP32 module sockets are hand-soldered.
 - CI (`.github/workflows/ci.yml`) runs the Stackup check, BOM check and PCB sync check on PCB
-  changes only; firmware jobs (ESP32 build + unit tests) run only on firmware changes. The
+  changes only; firmware jobs (ESP32 build + unit tests) run only on firmware changes; the DSDL
+  check (`dsdl/punderworks/` against PunderCAN at the pin) runs on `dsdl/` changes. The
   only required check on `main` should be `CI Result`; add any new job to its `needs` list.
 
 ## Firmware
