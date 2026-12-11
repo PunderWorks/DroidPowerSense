@@ -5,6 +5,7 @@
 //! classic CAN, with tail array optimization: a dynamic array that is the last field of the
 //! top-level type has no length prefix.
 
+pub mod file;
 pub mod power;
 pub mod protocol;
 pub mod punderworks;

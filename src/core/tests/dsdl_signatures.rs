@@ -16,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use dps_core::dronecan::crc::Crc64We;
-use dps_core::dronecan::types::{Message, Service, power, protocol, punderworks};
+use dps_core::dronecan::types::{Message, Service, file, power, protocol, punderworks};
 
 struct Dsdl {
     /// Full type name to its file.
@@ -204,6 +204,21 @@ fn standard_signatures_match_dronecan() {
             "uavcan.protocol.param.ExecuteOpcode",
             0x3B13_1AC5_EB69_D2CD,
             protocol::ExecuteOpcode::SIGNATURE,
+        ),
+        (
+            "uavcan.protocol.file.BeginFirmwareUpdate",
+            0xB7D7_25DF_7272_4126,
+            file::BeginFirmwareUpdate::SIGNATURE,
+        ),
+        (
+            "uavcan.protocol.file.GetInfo",
+            0x5004_891E_E8A2_7531,
+            file::GetInfo::SIGNATURE,
+        ),
+        (
+            "uavcan.protocol.file.Read",
+            0x8DCD_CA93_9F33_F678,
+            file::Read::SIGNATURE,
         ),
         (
             "uavcan.equipment.power.BatteryInfo",
