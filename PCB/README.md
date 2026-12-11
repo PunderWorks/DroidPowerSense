@@ -462,6 +462,10 @@ stackup bom PCB/stackup/board.kdl --locked -o PCB/production/bom/DroidPowerSense
    PWR_CUTOFF should stay high through the reset and boot (the IO1 pad hold), and the board should
    come back reporting the cutoff with reason 3 (command). Then cycle the remote switch: the load
    should come back on. Repeat with an overcurrent cutoff.
+6c. Overcurrent during a reset: with the load on, hold INA_ALERT (IO4) low, for example with a
+   jumper wire to GND, and send `REBOOT`; release it once the board is back. The board should come
+   back with the load off and report `OVERCURRENT_CUTOFF` (an alert latched while it was resetting).
+   On a scope, PWR_CUTOFF should rise well before the parameter load finishes.
 7. CAN: exchange classic CAN 2.0B frames at 1 Mbit/s with a known node; 60 Ω across the bus with both ends terminated.
 8. UART loopback at the 3.3 V and 5 V J_VIO settings.
 9. Comms grounds: continuity from J5.1, J6.1 and J8.1 to GND (a few ohms through the PTCs), and

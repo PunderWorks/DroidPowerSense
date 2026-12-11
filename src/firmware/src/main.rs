@@ -106,6 +106,18 @@ async fn main(spawner: Spawner) -> ! {
     let alert = Input::new(p.GPIO4, InputConfig::default());
     let circuit = CircuitId::from_io7(Input::new(p.GPIO7, InputConfig::default()).is_high());
 
+    // The overcurrent path: ALERT (IO4) falling sets PWR_CUTOFF (IO1) high in hardware (ETM), and
+    // the interrupt records it. Armed before anything slow (the flash load), to keep the window
+    // after a reset with only the LM5060 and the fuse as short as possible.
+    cutoff::init_hardware_path(p.GPIO_SD, p.ETM);
+    let mut io = Io::new(p.IO_MUX);
+    cutoff::init(&mut io, pwr_cutoff, alert);
+    // The INA237 keeps its settings through a reset of the ESP32, and its ALERT is latched: an
+    // overcurrent while the board was resetting or booting leaves ALERT low, with no falling edge
+    // left for the ETM path or the interrupt to see. Act on it now, before the INA237 init below
+    // releases the latch. The sampler records it like any other trip.
+    cutoff::poll_alert();
+
     // Parameters.
     let mut storage = Flash::new(p.FLASH, FlashConfig::default())
         .inspect_err(|e| error!("flash unavailable: {e:?}"))
@@ -136,12 +148,6 @@ async fn main(spawner: Spawner) -> ! {
     let mut controller = Controller::new(circuit, params, shared::now_ms());
     controller.resume(&latched);
     shared::init(controller);
-
-    // The overcurrent path: ALERT (IO4) falling sets PWR_CUTOFF (IO1) high in hardware (ETM), and
-    // the interrupt records it.
-    cutoff::init_hardware_path(p.GPIO_SD, p.ETM);
-    let mut io = Io::new(p.IO_MUX);
-    cutoff::init(&mut io, pwr_cutoff, alert);
 
     // IO6 VBAT_ADC: VSW_CTRL ÷ 11, up to about 2.9 V at 32 V, inside the 11 dB range (0–3.3 V).
     let adc = (|| {

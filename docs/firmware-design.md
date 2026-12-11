@@ -222,6 +222,11 @@ remote switch brings the load back, as *No automatic retry* requires.
 - **The cutoff state:** kept in RTC memory, with a checksum: the cutoff and its reason, and a
   cutoff held for regen. At boot the board carries on from it, sending only `BOOT`; the status
   flags show the cutoff and its reason. A held cutoff starts waiting for regen to end again.
+- **Overcurrent while resetting:** the ETM path isn't armed until early in the firmware's init,
+  so through the reset and the boot only the LM5060 and the fuse protect the load. The INA237
+  keeps its settings through the reset and latches ALERT, so an overcurrent in that window leaves
+  ALERT low. The firmware arms the cutoff path before the flash load, then trips on an ALERT
+  that's already low, before the INA237 init releases the latch.
 - **Low battery:** the monitor starts again after a reset. A pack still low counts down again, but
   only if the load wasn't already off.
 
