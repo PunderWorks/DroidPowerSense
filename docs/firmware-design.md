@@ -260,7 +260,8 @@ scheduler. The overcurrent cutoff doesn't depend on any task: it is in hardware 
 - **GetNodeInfo:**
   - name `com.punderworks.droidpowersense`;
   - hardware version 1.1;
-  - firmware version from the build;
+  - software version and `vcs_commit` from the build's PunderWorks app descriptor (image offset
+    0x120), the same one an updater matches the image by;
   - `unique_id` from the ESP32-C5 eFuse MAC.
 
 ## Status flags
@@ -357,7 +358,7 @@ on them.
 
 | ID | Type | Rate | Content |
 |---|---|---|---|
-| 341 | `uavcan.protocol.NodeStatus` | 1 Hz | `health`: OK, WARNING on low battery or unconfigured, ERROR on cutoff, fault or sensor fault. `vendor_specific_status_code` = status flags. |
+| 341 | `uavcan.protocol.NodeStatus` | 1 Hz | `health`: OK, WARNING on low battery, unconfigured or for 10 s after a failed firmware update, ERROR on cutoff, fault or sensor fault. `mode`: SOFTWARE_UPDATE during a firmware update, else OPERATIONAL. `vendor_specific_status_code` = status flags. |
 | 1092 | `uavcan.equipment.power.BatteryInfo` | 1 Hz | See below |
 | 1091 | `uavcan.equipment.power.CircuitStatus` | `CAN_FAST_RATE_HZ` | `circuit_id`, `voltage` = VOUT, `current`, `error_flags`: OVERCURRENT on an overcurrent cutoff, UNDERVOLTAGE while low battery is critical |
 | 20600 | `punderworks.power.Event` | On event | See vendor types |
@@ -399,6 +400,14 @@ carries on; it doesn't wait for the bus.
 | 5 | `uavcan.protocol.RestartNode` | Reboot |
 | 220 | `punderworks.power.Command` | Cutoff and restore |
 | 221 | `punderworks.power.GetBatteryPreset` | Preset catalog |
+| 40 | `uavcan.protocol.file.BeginFirmwareUpdate` | Firmware update over CAN ([firmware-update-over-can.md](firmware-update-over-can.md)) |
+
+### Used as a client, and listened to
+
+- During a firmware update, DPS calls `uavcan.protocol.file.GetInfo` (45) and `file.Read` (48) on
+  the node that sent `BeginFirmwareUpdate` (or its `source_node_id`), at priority 24.
+- DPS listens to other nodes' NodeStatus. After an update it confirms the new image only once it
+  has heard the node that sent it (see the update doc).
 
 ### Vendor types
 

@@ -1,7 +1,9 @@
-# Firmware updates over CAN: investigation
+# Firmware updates over CAN
 
-Status: investigation only, nothing implemented. Written 2026-12-10 for the Amidala v2.0 plan, in
-which Amidala pushes DPS firmware updates over the shared DroneCAN bus.
+Status: implemented, not yet tried on hardware. Written 2026-12-10 as an investigation for the
+Amidala v2.0 plan, in which Amidala pushes DPS firmware updates over the shared DroneCAN bus. The
+updatee follows PunderCAN's design (docs/design.md, "Firmware update"). The logic is
+`dps_core::update`, and the firmware side is `src/firmware/src/update.rs` and `storage.rs`.
 
 ## Summary
 
@@ -38,15 +40,13 @@ which Amidala pushes DPS firmware updates over the shared DroneCAN bus.
      faster than it can write it.
    - DPS erases each 4 KiB sector of the inactive slot just before the chunks that fill it. A
      sector erase takes tens of milliseconds, and it stalls flash-resident code, not the ETM path.
-4. DPS checks the image (see *Image check*), activates the slot and restarts.
-5. Amidala checks GetNodeInfo. That request is also what DPS waits for before marking the new
-   image valid (see *Rollback*).
+4. DPS checks the image (see *Image check*), writes the update marker, activates the slot and
+   restarts once the load is idle and not cut off.
+5. Amidala checks GetNodeInfo's version and `vcs_commit` against the descriptor. The new image
+   marks itself valid once it has worked on the bus with Amidala heard (see *Rollback*).
 
-**What this needs in `dps-core`:**
-- the three types (BeginFirmwareUpdate, file.Read, and NodeStatus mode SOFTWARE_UPDATE), plus a
-  host-tested update state machine for offsets, retries, timeouts and the end of file;
-- a larger receive capacity, because a file.Read response is about 260 bytes and
-  `RX_CAPACITY` is currently sized for `param.GetSet`.
+DPS also refuses `BeginFirmwareUpdate` while its own image is still unconfirmed: until then the
+other slot holds the image a rollback would go back to.
 
 ## The partition table
 
@@ -248,8 +248,8 @@ compatible hardware versions, firmware version, size and CRC.
   image before activating its slot.
 
 **Hardware version:** DPS reports a compile-time hardware version, (1, 1) in `board.rs`, so it
-can't tell v1.0 and v1.1 boards apart. The "compatible hardware versions" list should cover every
-revision a build supports, until the board can detect its own.
+can't tell v1.0 and v1.1 boards apart. The descriptor's hardware range is 1.1 only; widen it in
+`board::app_descriptor` if a build supports more revisions.
 
 ## Work, in order
 
@@ -257,9 +257,12 @@ revision a build supports, until the board can detect its own.
 2. **The rollback bootloader, the partition table and the `cargo flash` runner flags:** in
    `bootloader/` and `espflash.toml`, with the bootloader built with ESP-IDF v6.1.1. Each board
    still needs its one-time USB reflash (`cargo flash`), and the bench check in PCB README step 3c.
-3. **The DroneCAN file-transfer types and the update state machine in `dps-core`**, host-tested.
-4. **The flash writing and slot switching in the firmware**, plus the idle-only policy.
-5. **The PunderWorks descriptor**, once PunderCAN defines it.
+3. **The DroneCAN file-transfer types and the update state machine in `dps-core`**, host-tested:
+   done in #45 to #48.
+4. **The PunderWorks descriptor and identity:** done in #49.
+5. **The flash writing, slot switching and confirm-or-roll-back in the firmware:** done. Next is the
+   bench: an update from Amidala, a deliberate rollback (an image that never hears Amidala), and a
+   refused update (load over 2 A), with IO1 and VOUT on a scope through the restart.
 
 ## Decisions
 

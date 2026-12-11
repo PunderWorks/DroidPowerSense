@@ -4,9 +4,10 @@
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use dps_core::controller::CommandResult;
-use dps_core::dronecan::frame::{Header, priority};
+use dps_core::dronecan::frame::{Header, TransferKind, priority};
 use dps_core::dronecan::rx::Reassembler;
 use dps_core::dronecan::tx::{self, TransferId};
+use dps_core::dronecan::types::file::BeginFirmwareUpdate;
 use dps_core::dronecan::types::power::{BatteryInfo, CircuitStatus};
 use dps_core::dronecan::types::protocol::{
     ExecuteOpcode, GetNodeInfo, GetSet, NodeStatus, RestartNode, RestartNodeResponse,
@@ -27,6 +28,7 @@ use log::{info, warn};
 use static_cell::StaticCell;
 
 use crate::shared::{self, EventSubscriber};
+use crate::update;
 use crate::watchdog;
 
 /// Set while transmits fail, so the log reports the change rather than every frame.
@@ -66,6 +68,7 @@ async fn send(tx: &Tx, header: &Header, transfer_id: u8, signature: u64, payload
             if state == ErrorState::BusOff {
                 tx.request_bus_off_recovery();
             }
+            update::TX_FAILURES.fetch_add(1, Ordering::Relaxed);
             if !FAILING.swap(true, Ordering::Relaxed) {
                 warn!("CAN transmit failed ({e:?}, {state:?}); is another node on the bus?");
             }
@@ -93,6 +96,17 @@ async fn publish<M: Message>(tx: &Tx, msg: &M, prio: u8, transfer_id: &mut Trans
     .await;
 }
 
+/// Sends a request to `destination` (a firmware update's `file.GetInfo` and `file.Read`, at
+/// priority 24 as PunderCAN's design gives).
+pub async fn request<S: Service>(tx: &Tx, destination: u8, transfer_id: u8, request: &S::Request) {
+    let mut buf = [0u8; TX_BUF];
+    let Some(n) = request.encode(&mut buf) else {
+        return;
+    };
+    let header = Header::request(priority::LOW, S::ID, shared::node_id(), destination);
+    send(tx, &header, transfer_id, S::SIGNATURE, &buf[..n]).await;
+}
+
 async fn respond<S: Service>(tx: &Tx, request: &Header, transfer_id: u8, response: &S::Response) {
     let mut buf = [0u8; TX_BUF];
     let Some(n) = response.encode(&mut buf) else {
@@ -112,7 +126,8 @@ fn uptime_sec() -> u32 {
     (shared::now_ms() / 1000) as u32
 }
 
-/// Receives frames and serves this node's requests.
+/// Receives frames: serves this node's requests, passes responses to the update and NodeStatus
+/// to the image confirmer.
 #[embassy_executor::task]
 pub async fn rx(mut rx: CanFdRx<'static, Async>, tx: &'static Tx) {
     let mut reassembler = Reassembler::<RX_SLOTS, RX_CAPACITY>::new(shared::node_id());
@@ -128,13 +143,22 @@ pub async fn rx(mut rx: CanFdRx<'static, Async>, tx: &'static Tx) {
             continue;
         };
         let now = shared::now_ms() as u32;
-        let request = match reassembler.accept(&frame, now, dronecan::served_request_signature) {
-            Ok(Some(t)) => (t.header, t.transfer_id, copy(t.payload)),
-            Ok(None) => continue,
-            Err(_) => continue,
+        let Ok(Some(t)) = reassembler.accept(&frame, now, dronecan::accepted_signature) else {
+            continue;
         };
-        let (header, transfer_id, (payload, len)) = request;
-        serve(tx, &header, transfer_id, &payload[..len]).await;
+        match t.header.kind {
+            TransferKind::Message => update::heard_node_status(t.header.source),
+            TransferKind::Response => {
+                if let Ok(id) = u8::try_from(t.header.data_type_id) {
+                    update::response(t.header.source, t.transfer_id, id, t.payload);
+                }
+            }
+            TransferKind::Request => {
+                let (header, transfer_id, (payload, len)) =
+                    (t.header, t.transfer_id, copy(t.payload));
+                serve(tx, &header, transfer_id, &payload[..len]).await;
+            }
+        }
     }
 }
 
@@ -152,7 +176,7 @@ async fn serve(tx: &Tx, header: &Header, tid: u8, payload: &[u8]) {
     };
     match id {
         GetNodeInfo::ID => {
-            let status = shared::with(|c| c.node_status(uptime_sec()));
+            let status = update::node_status(uptime_sec());
             let info = board::node_info(status, &crate::DESCRIPTOR, shared::unique_id());
             respond::<GetNodeInfo>(tx, header, tid, &info).await;
         }
@@ -209,6 +233,13 @@ async fn serve(tx: &Tx, header: &Header, tid: u8, payload: &[u8]) {
             };
             respond::<Command>(tx, header, tid, &response).await;
         }
+        BeginFirmwareUpdate::ID => {
+            let Ok(req) = <BeginFirmwareUpdate as Service>::Request::decode(payload) else {
+                return;
+            };
+            let response = update::begin(header.source, &req).await;
+            respond::<BeginFirmwareUpdate>(tx, header, tid, &response).await;
+        }
         GetBatteryPreset::ID => {
             let Ok(req) = <GetBatteryPreset as Service>::Request::decode(payload) else {
                 return;
@@ -259,7 +290,7 @@ pub async fn publisher(tx: &'static Tx, mut events: EventSubscriber) {
                     publish(tx, &msg, priority::MEDIUM, &mut battery_info.1).await;
                 }
                 if node_status.0.poll(now, 1) {
-                    let msg: NodeStatus = shared::with(|c| c.node_status(uptime_sec()));
+                    let msg: NodeStatus = update::node_status(uptime_sec());
                     publish(tx, &msg, priority::LOW, &mut node_status.1).await;
                 }
                 if board_status.0.poll(now, 1) {

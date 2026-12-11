@@ -8,7 +8,8 @@
 //!   interrupt.
 //! - [`uart`]: the serial protocol on J8.
 //! - [`can`]: DroneCAN at 1 Mbps.
-//! - [`storage`]: the parameters in flash.
+//! - [`storage`]: the parameters in flash, and the OTA slots and update marker.
+//! - [`update`]: firmware updates over CAN, and confirming or rolling back a new image.
 //! - [`watchdog`]: resets the board if a task stops; the cutoff state carries over the reset.
 //!
 //! Logs go to the module's USB-C (USB-Serial-JTAG). Run it with `cargo flash`.
@@ -23,6 +24,7 @@ mod sampler;
 mod shared;
 mod storage;
 mod uart;
+mod update;
 mod watchdog;
 
 use core::sync::atomic::Ordering;
@@ -187,6 +189,8 @@ async fn main(spawner: Spawner) -> ! {
     if let Ok(mut slot) = shared::STORAGE.try_lock() {
         *slot = storage;
     }
+    // A new image (after an update) must confirm itself before the next reset, or it rolls back.
+    let confirming = update::start_confirming().await;
 
     let node_id = circuit.node_id(params.can_node_id);
     shared::NODE_ID.store(node_id, Ordering::Relaxed);
@@ -270,12 +274,17 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(sampler::led(switch_led).unwrap());
     spawner.spawn(uart::rx(uart_rx, uart_tx).unwrap());
     spawner.spawn(uart::tx(uart_tx, serial_events).unwrap());
+    let can_up = can.is_some();
     if let Some(can) = can {
         let (can_rx, can_tx) = CAN.init(can).split();
         let can_tx = can::init_tx(can_tx);
         spawner.spawn(can::rx(can_rx, can_tx).unwrap());
         watchdog::watch(watchdog::Task::CanTx);
         spawner.spawn(can::publisher(can_tx, can_events).unwrap());
+        spawner.spawn(update::run(can_tx).unwrap());
+    }
+    if confirming {
+        spawner.spawn(update::confirm(can_up, ina_ok).unwrap());
     }
 
     spawner.spawn(watchdog::feeder(TimerGroup::new(p.TIMG1).wdt).unwrap());
