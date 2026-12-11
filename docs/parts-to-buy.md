@@ -12,7 +12,7 @@ module, which plugs into its sockets.
 | 3 | JST XH 3-pin through-hole header, vertical (B3B-XH-A) | J5 CAN IN, J6 CAN OUT, J8 UART | Mouser 306-B3BXHALFSNP |
 | 1 | JST XH 4-pin through-hole header, vertical (B4B-XH-A) | J3 REMOTE SW | Mouser 306-B4BXHALFSN |
 | 2 | 1x9 female header socket, 2.54 mm (Sullins PPPC091LFBN-RC) | The ESP32 module's two sockets | DigiKey S7042-ND |
-| 1 | Waveshare ESP32-C5-Zero-M, the version with its pin headers already soldered | Plugs into the two sockets | [Waveshare](https://www.waveshare.com/esp32-c5-zero.htm) |
+| 1 | Waveshare ESP32-C5-Zero, with or without pin headers (see below) | Plugs into the two sockets | [Waveshare](https://www.waveshare.com/esp32-c5-zero.htm) |
 | 2 | 2-pin header, 2.54 mm ("Dupont") | J4 CIRCUIT ID, J7 TERM | Mouser 710-61300211121 |
 | 1 | 3-pin header, 2.54 mm ("Dupont") | J9 UART V | Mouser 710-61300311121 |
 | 0–3 | 2.54 mm jumper shunt | J4, J7, J9, as set out below | Mouser 710-60900213421 |
@@ -20,8 +20,9 @@ module, which plugs into its sockets.
 Any equivalent JST XH, 2.54 mm header or jumper shunt works. The XT60s must be the PCB-mount
 right-angle type (XT60PW), not the cable type.
 
-**The module:** the plain ESP32-C5-Zero comes without its pin headers. If you buy that one, solder
-two 1x9 2.54 mm male headers to it, pins down.
+**The module:** the ESP32-C5-Zero comes with or without pin headers. The one with headers
+(ESP32-C5-Zero-M) plugs straight in. If you get it without, hand-solder two 1x9 2.54 mm male
+headers to it, pins down, before plugging it in.
 
 **The sockets:** buy the Sullins part, or one of the same height: the board's layout allows for the
 module's height on it.
