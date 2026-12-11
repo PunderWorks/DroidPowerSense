@@ -43,6 +43,17 @@ impl Header {
         }
     }
 
+    /// A request this node sends to `destination`.
+    pub fn request(priority: u8, service_id: u8, source: u8, destination: u8) -> Self {
+        Self {
+            priority,
+            kind: TransferKind::Request,
+            data_type_id: service_id as u16,
+            source,
+            destination,
+        }
+    }
+
     /// The response header for a request this node received.
     pub fn response_to(request: &Header) -> Self {
         Self {

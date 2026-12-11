@@ -11,11 +11,40 @@ use super::types::punderworks::{BoardStatus, Event, GetBatteryPresetResponse};
 use crate::circuit::CircuitId;
 use crate::preset::{PRESETS, Preset};
 use crate::status::{self, CutoffReason, StatusFlags};
+use crate::update::descriptor::AppDescriptor;
+use crate::update::transfer;
 
 /// GetNodeInfo `name`.
 pub const NODE_NAME: &str = "com.punderworks.droidpowersense";
 /// GetNodeInfo `hardware_version`: the PCB revision.
 pub const HARDWARE_VERSION: (u8, u8) = (1, 1);
+
+/// This build's PunderWorks app descriptor: the node name and the hardware it runs on (this
+/// revision only), with the software version and commit the firmware gives. The firmware places
+/// it in `.flash.appdesc.punderworks`; GetNodeInfo reports from it, so the two can't disagree.
+pub const fn app_descriptor(software: (u8, u8, u8), vcs_commit: u32) -> AppDescriptor {
+    AppDescriptor::new(
+        NODE_NAME,
+        HARDWARE_VERSION.0,
+        HARDWARE_VERSION.1,
+        HARDWARE_VERSION.1,
+        software.0,
+        software.1,
+        software.2,
+        vcs_commit,
+    )
+}
+
+/// What an update checks a received image's descriptor against. `rollback`: the bootloader was
+/// built with rollback.
+pub const fn update_board(rollback: bool) -> transfer::Board {
+    transfer::Board {
+        name: NODE_NAME.as_bytes(),
+        hw_major: HARDWARE_VERSION.0,
+        hw_minor: HARDWARE_VERSION.1,
+        rollback,
+    }
+}
 
 /// OK; WARNING on low battery or unconfigured; ERROR on cutoff, fault or sensor fault.
 pub fn health(flags: &StatusFlags) -> Health {
@@ -38,18 +67,32 @@ pub fn node_status(uptime_sec: u32, flags: &StatusFlags) -> NodeStatus {
     }
 }
 
-/// The GetNodeInfo response. `firmware_version` is the build's major and minor version;
+/// A firmware update's part in NodeStatus: mode SOFTWARE_UPDATE while one runs, and health at
+/// least WARNING for a while after one fails.
+pub fn with_update(mut status: NodeStatus, updating: bool, failed_recently: bool) -> NodeStatus {
+    if updating {
+        status.mode = mode::SOFTWARE_UPDATE;
+    }
+    if failed_recently && status.health == Health::Ok {
+        status.health = Health::Warning;
+    }
+    status
+}
+
+/// The GetNodeInfo response: the software version and commit from this build's descriptor;
 /// `unique_id` the eFuse MAC, zero-padded.
 pub fn node_info(
     status: NodeStatus,
-    firmware_version: (u8, u8),
+    descriptor: &AppDescriptor,
     unique_id: [u8; 16],
 ) -> GetNodeInfoResponse {
     GetNodeInfoResponse {
         status,
         software_version: SoftwareVersion {
-            major: firmware_version.0,
-            minor: firmware_version.1,
+            major: descriptor.sw_major,
+            minor: descriptor.sw_minor,
+            optional_field_flags: SoftwareVersion::FLAG_VCS_COMMIT,
+            vcs_commit: descriptor.vcs_commit,
             ..Default::default()
         },
         hardware_version: HardwareVersion {
@@ -207,13 +250,18 @@ mod tests {
     fn node_info_identity() {
         let mut id = [0u8; 16];
         id[..6].copy_from_slice(&[1, 2, 3, 4, 5, 6]);
-        let info = node_info(node_status(42, &flags()), (0, 3), id);
+        let desc = app_descriptor((0, 3, 7), 0x1a2b_3c4d);
+        let info = node_info(node_status(42, &flags()), &desc, id);
         assert_eq!(info.status.uptime_sec, 42);
         assert_eq!(
             (info.software_version.major, info.software_version.minor),
             (0, 3)
         );
-        assert_eq!(info.software_version.optional_field_flags, 0);
+        assert_eq!(
+            info.software_version.optional_field_flags,
+            SoftwareVersion::FLAG_VCS_COMMIT
+        );
+        assert_eq!(info.software_version.vcs_commit, 0x1a2b_3c4d);
         assert_eq!(
             (info.hardware_version.major, info.hardware_version.minor),
             HARDWARE_VERSION
@@ -221,6 +269,35 @@ mod tests {
         assert_eq!(info.hardware_version.unique_id, id);
         assert!(info.hardware_version.certificate_of_authenticity.is_empty());
         assert_eq!(info.name.as_slice(), NODE_NAME.as_bytes());
+    }
+
+    #[test]
+    fn the_descriptor_fits_this_board() {
+        let desc = app_descriptor((1, 2, 3), 7);
+        assert!(desc.is_valid());
+        let b = update_board(true);
+        assert!(desc.fits(b.name, b.hw_major, b.hw_minor));
+        assert_eq!(desc.board_name(), NODE_NAME.as_bytes());
+        assert!(!desc.fits_hardware(HARDWARE_VERSION.0, HARDWARE_VERSION.1 + 1));
+    }
+
+    #[test]
+    fn an_update_shows_in_node_status() {
+        let ok = node_status(5, &flags());
+        let s = with_update(ok, true, false);
+        assert_eq!((s.mode, s.health), (mode::SOFTWARE_UPDATE, Health::Ok));
+        let s = with_update(ok, false, true);
+        assert_eq!((s.mode, s.health), (mode::OPERATIONAL, Health::Warning));
+        assert_eq!(with_update(ok, false, false), ok);
+        // A worse health stays.
+        let cut = node_status(
+            5,
+            &StatusFlags {
+                cutoff: true,
+                ..flags()
+            },
+        );
+        assert_eq!(with_update(cut, false, true).health, Health::Error);
     }
 
     #[test]

@@ -29,9 +29,10 @@ use core::sync::atomic::Ordering;
 
 use dps_core::circuit::CircuitId;
 use dps_core::controller::Controller;
-use dps_core::dronecan::bit_timing;
+use dps_core::dronecan::{bit_timing, board};
 use dps_core::ina237::Settings;
 use dps_core::status::Event;
+use dps_core::update::descriptor::AppDescriptor;
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 use esp_backtrace as _;
@@ -49,6 +50,51 @@ use log::{error, info, warn};
 use static_cell::StaticCell;
 
 esp_bootloader_esp_idf::esp_app_desc!();
+
+/// The PunderWorks app descriptor (PunderCAN docs/design.md, "Firmware update"): what an updater
+/// matches this image by. `.flash.appdesc.*` follows ESP-IDF's 256-byte descriptor, so it lands at
+/// image offset 0x120. GetNodeInfo reports from it.
+#[used]
+#[unsafe(link_section = ".flash.appdesc.punderworks")]
+pub static DESCRIPTOR: AppDescriptor = board::app_descriptor(
+    (
+        parse_u8(env!("CARGO_PKG_VERSION_MAJOR")),
+        parse_u8(env!("CARGO_PKG_VERSION_MINOR")),
+        parse_u8(env!("CARGO_PKG_VERSION_PATCH")),
+    ),
+    parse_hex(env!("DPS_VCS_COMMIT")),
+);
+
+const fn parse_u8(s: &str) -> u8 {
+    let b = s.as_bytes();
+    let mut n: u32 = 0;
+    let mut i = 0;
+    while i < b.len() {
+        assert!(b[i].is_ascii_digit());
+        n = n * 10 + (b[i] - b'0') as u32;
+        i += 1;
+    }
+    assert!(n <= 255);
+    n as u8
+}
+
+const fn parse_hex(s: &str) -> u32 {
+    let b = s.as_bytes();
+    assert!(b.len() == 8);
+    let mut n: u32 = 0;
+    let mut i = 0;
+    while i < b.len() {
+        let d = match b[i] {
+            b'0'..=b'9' => b[i] - b'0',
+            b'a'..=b'f' => b[i] - b'a' + 10,
+            b'A'..=b'F' => b[i] - b'A' + 10,
+            _ => panic!("not hex"),
+        };
+        n = (n << 4) | d as u32;
+        i += 1;
+    }
+    n
+}
 
 /// The PunderWorks bus timing from dps-core: 1 Mbit/s from the 80 MHz PLL, prescaler 4, 20 time
 /// quanta (1 + 10 + 5 + 4), sampling at 80 %. Host-tested there; checked against esp-hal here.
