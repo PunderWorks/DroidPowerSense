@@ -1,0 +1,24 @@
+#
+# Configure a DroidCANBridge port. The caller becomes the port's host: the bridge sends the
+# device's output to it and accepts Data only from it.
+#
+
+uint8 port
+
+uint32 baud                 # 0: leave it as it is
+
+uint8 FORMAT_8N1 = 0
+uint8 FORMAT_8E1 = 1
+uint8 FORMAT_8O1 = 2
+uint8 FORMAT_8N2 = 3
+uint8 format
+
+---
+
+uint8 RESULT_OK = 0
+uint8 RESULT_NO_PORT = 1
+uint8 RESULT_BAD_BAUD = 2
+uint8 RESULT_BAD_FORMAT = 3
+uint8 result
+
+uint32 baud                 # the baud rate now in use

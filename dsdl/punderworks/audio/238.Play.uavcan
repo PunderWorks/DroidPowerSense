@@ -1,0 +1,24 @@
+#
+# Play a sound on Amidala. Sounds are addressed by name, never by number: a folder under
+# /sounds/ on the SD card ("scream" plays a random or the next file from it) or a file in one
+# ("scream/long", the extension optional). Amidala plays one sound at a time, with a short queue.
+#
+# The caller picks the token. audio.Status reports it with the caller's node ID while the sound
+# plays and after it ends, so a board can wait for its sound to finish.
+#
+
+uint8 FLAG_QUEUE = 1     # Play after the queued sounds; without it, interrupt the current one
+uint8 flags
+
+uint8 token              # Chosen by the caller; reported in audio.Status
+
+uint8[<=48] name         # UTF-8, "folder" or "folder/file"
+
+---
+
+uint8 RESULT_OK = 0
+uint8 RESULT_NOT_FOUND = 1      # No such folder or file
+uint8 RESULT_UNSUPPORTED = 2    # The file's format can't be played
+uint8 RESULT_QUEUE_FULL = 3
+uint8 RESULT_NO_AUDIO = 4       # Native audio isn't selected, or the build has none (V2 Lite)
+uint8 result

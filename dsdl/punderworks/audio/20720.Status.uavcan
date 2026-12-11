@@ -1,0 +1,32 @@
+#
+# Amidala's audio state. Broadcast on every change and at 1 Hz, priority 16. Seven bytes, so it
+# fits in one frame.
+#
+# A sound Amidala starts itself (at startup, a random sound, an acknowledgement, a button) has
+# node and token 0. To wait for a sound: send audio.Play with a token, then watch for
+# finished_node and finished_token to match.
+#
+
+uint2 STATE_IDLE = 0
+uint2 STATE_PLAYING = 1
+uint2 state
+
+bool muted
+
+uint3 REASON_NONE = 0           # Nothing has finished since startup
+uint3 REASON_COMPLETED = 1      # Played to the end
+uint3 REASON_STOPPED = 2        # Stopped by audio.Control OP_STOP
+uint3 REASON_INTERRUPTED = 3    # Replaced by a newer sound
+uint3 REASON_ERROR = 4          # Couldn't be read or decoded
+uint3 finished_reason
+
+void2
+
+uint8 volume                    # 0-100
+uint8 queued                    # Sounds waiting after the current one
+
+uint8 playing_node              # Who asked for the current sound; 0 when idle or Amidala's own
+uint8 playing_token
+
+uint8 finished_node             # The last sound that ended; kept until the next one ends
+uint8 finished_token

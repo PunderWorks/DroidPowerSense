@@ -1,0 +1,10 @@
+#
+# How many more bytes a DroidCANBridge port can take from its host. Sent by the bridge when the
+# port is configured, when its free space grows by a quarter of its buffer, and at 1 Hz. The host
+# keeps at most `window` bytes in flight from next_seq on.
+#
+
+uint8 peer                  # the host
+uint8 port
+uint8 next_seq              # the Data seq the bridge expects next
+uint16 window               # bytes it can take now

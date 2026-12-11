@@ -1,0 +1,11 @@
+#
+# Serial bytes between a DroidCANBridge port and the host it serves. The bridge sends its
+# device's output to the host (peer = the host); the host sends bytes for the device to the bridge
+# (peer = the bridge). See docs/design.md, "Serial bridging".
+#
+
+uint8 peer                  # the node at the other end
+uint8 port                  # the bridge's port; 0 on a one-port bridge
+uint8 seq                   # +1 per Data message in this direction, wrapping; a gap is lost data
+
+uint8[<=64] data

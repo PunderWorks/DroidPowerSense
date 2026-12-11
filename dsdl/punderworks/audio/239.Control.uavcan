@@ -1,0 +1,16 @@
+#
+# Control Amidala's audio: stop, volume and mute.
+#
+
+uint8 OP_STOP = 1           # Stop the current sound and clear the queue
+uint8 OP_SET_VOLUME = 2     # Set the volume to value
+uint8 OP_MUTE = 3
+uint8 OP_UNMUTE = 4
+uint8 OP_TOGGLE_MUTE = 5
+uint8 op
+
+uint8 value                 # OP_SET_VOLUME: 0-100; otherwise ignored
+
+---
+
+bool ok                     # False for an unknown op, a volume over 100, or no audio
