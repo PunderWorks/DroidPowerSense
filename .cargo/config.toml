@@ -1,6 +1,8 @@
 # ESP32-C5: RISC-V, single core, no FPU.
 [target.riscv32imac-unknown-none-elf]
-runner = "espflash flash --monitor --chip esp32c5"
+# The bootloader and partition table come from espflash.toml. Every USB flash erases otadata, so
+# the bootloader starts the image just written to ota_0, even after a CAN update selected ota_1.
+runner = "espflash flash --monitor --chip esp32c5 --erase-parts otadata"
 rustflags = ["-C", "link-arg=-Tlinkall.x", "-C", "force-frame-pointers"]
 
 [alias]

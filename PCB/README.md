@@ -441,6 +441,10 @@ stackup bom PCB/stackup/board.kdl --locked -o PCB/production/bom/DroidPowerSense
 1. Before power: check orientation of Q1/Q2, U_PROT, U_INA, U_BUCK, U_CAN, and every diode band.
 2. Current-limited 12 V on J_PWR_IN with J_SW open: input current < 1 µA, VOUT 0 V.
 3. Close J_SW: +5V ≈ 4.97 V, +3V3 ≈ 3.3 V, VOUT follows input after the soft start.
+3c. Bootloader and partition table (after the first `cargo flash` with `bootloader/`): the boot log
+   shows `ESP-IDF v6.1.1 2nd stage bootloader` and the board boots from `ota_0`; parameters saved
+   before the reflash are still there. With the load on and IO1 on a scope, `REBOOT`: IO1 stays low
+   through the reset and the bootloader (no 32 kHz crystal drive), and VOUT doesn't dip.
 3a. Start-up margin: at 32 V into ~4.7 mF on LOAD OUT, scope GATE and TIMER. The gate must reach
    VOUT + 5 V while TIMER is still well under 2.0 V (simulated worst case 0.25 s vs 0.48 s); record
    the TIMER voltage at the end of the ramp.

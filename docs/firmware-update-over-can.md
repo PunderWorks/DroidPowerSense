@@ -242,8 +242,9 @@ revision a build supports, until the board can detect its own.
 ## Work, in order
 
 1. **The INA237 latched-alert fix and arming the ETM path earlier:** done in #42.
-2. **The rollback bootloader, the partition table and the `cargo flash` runner flags**, with the
-   one-time USB reflash.
+2. **The rollback bootloader, the partition table and the `cargo flash` runner flags:** in
+   `bootloader/` and `espflash.toml`, with the bootloader built with ESP-IDF v6.1.1. Each board
+   still needs its one-time USB reflash (`cargo flash`), and the bench check in PCB README step 3c.
 3. **The DroneCAN file-transfer types and the update state machine in `dps-core`**, host-tested.
 4. **The flash writing and slot switching in the firmware**, plus the idle-only policy.
 5. **The PunderWorks descriptor**, once PunderCAN defines it.

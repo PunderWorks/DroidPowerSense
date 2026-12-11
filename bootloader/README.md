@@ -18,9 +18,11 @@ You need ESP-IDF v6.1.1. Building the bootloader is rare: only when its settings
 to a newer ESP-IDF.
 
 1. Install ESP-IDF v6.1.1 for the ESP32-C5, following Espressif's
-   [get started guide](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32c5/get-started/):
+   [get started guide](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32c5/get-started/).
+   On macOS its installer doesn't provide CMake or Ninja, so get those from Homebrew first:
 
    ```
+   brew install cmake ninja
    git clone -b v6.1.1 --recursive https://github.com/espressif/esp-idf.git ~/esp/esp-idf
    cd ~/esp/esp-idf && ./install.sh esp32c5
    ```
