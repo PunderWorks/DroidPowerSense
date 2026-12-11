@@ -258,6 +258,7 @@ impl Params {
 pub mod storage {
 
     use super::{DEFS, Kind, ParamId, Params, Value};
+    use crate::crc::crc32;
 
     const MAGIC: [u8; 4] = *b"DPSP";
     /// 2 adds the sequence number; 1 (no sequence number) still loads.
@@ -409,22 +410,6 @@ pub mod storage {
         (a.wrapping_sub(b) as i32) > 0
     }
 
-    /// CRC-32 (IEEE 802.3, reflected, poly 0xEDB88320).
-    fn crc32(bytes: &[u8]) -> u32 {
-        let mut crc = !0u32;
-        for &b in bytes {
-            crc ^= b as u32;
-            for _ in 0..8 {
-                crc = if crc & 1 != 0 {
-                    (crc >> 1) ^ 0xEDB8_8320
-                } else {
-                    crc >> 1
-                };
-            }
-        }
-        !crc
-    }
-
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -437,11 +422,6 @@ pub mod storage {
             p.set(ParamId::LowbattAction, Value::Int(0)).unwrap();
             p.set(ParamId::SerialBaud, Value::Int(1_000_000)).unwrap();
             p
-        }
-
-        #[test]
-        fn crc32_check_value() {
-            assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
         }
 
         fn encoded(params: &Params, seq: u32) -> [u8; SIZE] {

@@ -5,6 +5,11 @@
 //!   streams in.
 //! - [`image`]: the ESP image check (layout, chip, checksum, SHA-256) that ESP-IDF's
 //!   `esp_ota_end` would make.
+//! - [`marker`]: the record, written before switching slots, that tells the new image it came
+//!   over CAN and from which node.
+//! - [`confirm`]: after the restart, keep the new image or roll it back.
 
+pub mod confirm;
 pub mod descriptor;
 pub mod image;
+pub mod marker;

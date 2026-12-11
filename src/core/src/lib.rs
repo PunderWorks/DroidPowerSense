@@ -12,6 +12,7 @@
 pub mod battery;
 pub mod circuit;
 pub mod controller;
+pub mod crc;
 pub mod dronecan;
 pub mod ina237;
 pub mod latch;
