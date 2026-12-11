@@ -127,17 +127,27 @@ USB reflash for the partition table anyway, so the bootloader goes on at the sam
 
 **With rollback, the sequence is:**
 
-1. Before restarting, DPS sets the new image's state to New and activates its slot.
+1. Before restarting, DPS writes the update marker, then sets the new image's state to New and
+   activates its slot. The marker sits in its own flash sector at 0xB000 (magic and CRC) and
+   records the slot and the node that sent `BeginFirmwareUpdate`. Writing it first means a power
+   cut between the two leaves the old image with a marker for the other slot, which it clears.
 2. On the first start the bootloader changes the state to PendingVerify.
-3. The new firmware marks itself Valid once it is back on the bus: TWAI started, NodeStatus
-   going out, and the first service request answered from another node. In practice that's
-   Amidala's GetNodeInfo check. It also needs a clean init with the INA237 found and the cutoff
-   path armed.
+3. The new firmware follows PunderCAN's rule (docs/design.md, "Rollback"; `dps_core::update::confirm`):
+   - **With a marker for the running slot** (it came over CAN), it marks itself Valid once it has
+     worked on the bus for 10 s without a break: CAN started and NodeStatus going out, its own
+     frames being sent, and NodeStatus heard from the marker's node within the last 3 s. Its own
+     checks must pass too: INA237 found and set up, cutoff path armed. If that hasn't happened 60 s
+     after boot, it marks itself Invalid and restarts into the old image.
+   - **Without one** (flashed some other way), it marks itself Valid as soon as its own checks
+     pass. It never waits for the bus.
+   - The marker is cleared before either outcome, and at boot whenever it doesn't name a pending
+     running image.
 4. If the new image resets before that (a panic, the watchdog), the bootloader marks it Aborted and
    starts the previous image.
 
-**Cost:** an image that is fine but never hears from another node stays PendingVerify, and rolls
-back at its next reset. Amidala drives the update, so it's on the bus to send that request.
+**Cost:** an image that is fine but never hears from the node that sent it rolls back after 60 s.
+Amidala drives the update and stays on the bus for at least a minute afterwards, so it is there to
+be heard.
 
 ## Safety during the update reboot
 
