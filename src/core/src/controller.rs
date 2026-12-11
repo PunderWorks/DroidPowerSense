@@ -18,6 +18,8 @@ use crate::preset::Preset;
 use crate::protection::CutoffController;
 use crate::serial::{BatteryLine, StatusLine};
 use crate::status::{CutoffReason, Event, StatusFlags};
+use crate::update::idle::IdleTracker;
+use crate::update::transfer::Load;
 use crate::vbat;
 
 /// INA237 readings.
@@ -143,6 +145,7 @@ struct Latest {
 
 pub struct Controller {
     circuit: CircuitId,
+    idle: IdleTracker,
     params: Params,
     estimator: BatteryEstimator,
     low_batt: LowBatteryMonitor,
@@ -155,6 +158,7 @@ impl Controller {
     pub fn new(circuit: CircuitId, params: Params, now_ms: u64) -> Self {
         Self {
             circuit,
+            idle: IdleTracker::new(),
             estimator: BatteryEstimator::new(params.batt_preset, params.batt_capacity_mah),
             low_batt: LowBatteryMonitor::new(params.low_battery_config()),
             cutoff: CutoffController::new(now_ms),
@@ -215,6 +219,10 @@ impl Controller {
             current_ma: 0,
             die_temp_mc: self.latest.die_temp_mc,
         });
+        match m.ina {
+            Some(r) => self.idle.observe(r.current_ma as f32 / 1000.0, m.now_ms),
+            None => self.idle.no_reading(),
+        }
         self.latest.vout_mv = ina.vbus_mv;
         self.latest.current_ma = ina.current_ma;
         self.latest.die_temp_mc = ina.die_temp_mc;
@@ -258,6 +266,17 @@ impl Controller {
             }
         }
         events
+    }
+
+    /// The load, for a firmware update: idle (under 2 A for 5 s, by the INA237), cut off (or a
+    /// cutoff waiting for regen), and whether low battery is critical.
+    pub fn update_load(&self, now_ms: u64) -> Load {
+        let flags = self.flags();
+        Load {
+            idle: self.idle.is_idle(now_ms),
+            cut_off: flags.cutoff || flags.cutoff_pending_regen,
+            battery_critical: flags.low_batt_critical,
+        }
     }
 
     /// The ALERT interrupt has already driven PWR_CUTOFF high. `peak_ma` is the current read
@@ -509,6 +528,36 @@ mod tests {
         assert_eq!(c.circuit_status().circuit_id, 1);
         assert_eq!(c.board_status().preset_id, FLEX);
         assert_eq!(c.node_status(10).vendor_specific_status_code, f.to_word());
+    }
+
+    #[test]
+    fn update_load_is_idle_after_five_quiet_seconds() {
+        let mut c = Controller::new(CircuitId::One, params(FLEX), 0);
+        run(&mut c, 0, 4_950, |t| load_on(t, 23_500, 1_500));
+        assert!(!c.update_load(4_950).idle);
+        run(&mut c, 5_000, 5_000, |t| load_on(t, 23_500, 1_500));
+        let load = c.update_load(5_000);
+        assert!(load.idle && !load.cut_off && !load.battery_critical);
+        // A drive burst, then quiet again: 5 s more.
+        run(&mut c, 5_050, 5_050, |t| load_on(t, 23_500, 8_000));
+        run(&mut c, 5_100, 10_050, |t| load_on(t, 23_500, 100));
+        assert!(!c.update_load(10_050).idle);
+        run(&mut c, 10_100, 10_100, |t| load_on(t, 23_500, 100));
+        assert!(c.update_load(10_100).idle);
+        // The INA237 failing: not idle.
+        c.on_sample(&Measurements {
+            ina: None,
+            ..load_on(10_150, 0, 0)
+        });
+        assert!(!c.update_load(20_000).idle);
+    }
+
+    #[test]
+    fn update_load_reports_a_cutoff() {
+        let mut c = Controller::new(CircuitId::One, params(FLEX), 0);
+        run(&mut c, 0, 6_000, |t| load_on(t, 23_500, 100));
+        c.command_cutoff();
+        assert!(c.update_load(6_000).cut_off);
     }
 
     #[test]

@@ -34,6 +34,7 @@ jobs:
               - '.github/workflows/ci.yml'
             firmware:
               - 'src/**'
+              - 'bootloader/**'
               - 'dsdl/**'
               - 'Cargo.toml'
               - 'Cargo.lock'

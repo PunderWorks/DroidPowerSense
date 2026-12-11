@@ -112,14 +112,6 @@ fn uptime_sec() -> u32 {
     (shared::now_ms() / 1000) as u32
 }
 
-fn firmware_version() -> (u8, u8) {
-    let parse = |s: &str| s.parse().unwrap_or(0);
-    (
-        parse(env!("CARGO_PKG_VERSION_MAJOR")),
-        parse(env!("CARGO_PKG_VERSION_MINOR")),
-    )
-}
-
 /// Receives frames and serves this node's requests.
 #[embassy_executor::task]
 pub async fn rx(mut rx: CanFdRx<'static, Async>, tx: &'static Tx) {
@@ -161,7 +153,7 @@ async fn serve(tx: &Tx, header: &Header, tid: u8, payload: &[u8]) {
     match id {
         GetNodeInfo::ID => {
             let status = shared::with(|c| c.node_status(uptime_sec()));
-            let info = board::node_info(status, firmware_version(), shared::unique_id());
+            let info = board::node_info(status, &crate::DESCRIPTOR, shared::unique_id());
             respond::<GetNodeInfo>(tx, header, tid, &info).await;
         }
         GetSet::ID => {

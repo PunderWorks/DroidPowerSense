@@ -63,6 +63,24 @@ pub fn served_request_signature(header: &Header) -> Option<u64> {
     .map(|(_, signature)| signature)
 }
 
+/// The data type signature of each message this node listens to: NodeStatus, so that a new image
+/// can hear the node that sent it (`update::confirm`).
+pub fn heard_message_signature(header: &Header) -> Option<u64> {
+    use types::Message;
+    use types::protocol::NodeStatus;
+
+    (header.kind == TransferKind::Message && header.data_type_id == NodeStatus::ID)
+        .then_some(NodeStatus::SIGNATURE)
+}
+
+/// Everything this node takes in: the requests it serves, the responses it waits for as a
+/// client, and the messages it listens to. For [`rx::Reassembler::accept`].
+pub fn accepted_signature(header: &Header) -> Option<u64> {
+    served_request_signature(header)
+        .or_else(|| client_response_signature(header))
+        .or_else(|| heard_message_signature(header))
+}
+
 /// The data type signature of each response this node waits for as a client: `file.GetInfo` and
 /// `file.Read`, from the file server during a firmware update. Whether a response matches a request
 /// actually in flight (node, transfer ID) is the update's business, not the reassembler's.
@@ -122,6 +140,31 @@ mod tests {
         assert_eq!(served_request_signature(&response), None);
         let message = Header::message(priority::MEDIUM, NodeStatus::ID, 10);
         assert_eq!(served_request_signature(&message), None);
+    }
+
+    #[test]
+    fn hears_node_status_and_takes_everything_it_uses() {
+        use types::file::Read;
+        use types::protocol::GetNodeInfo;
+        let status = Header::message(priority::LOW, NodeStatus::ID, 10);
+        assert_eq!(
+            heard_message_signature(&status),
+            Some(NodeStatus::SIGNATURE)
+        );
+        assert_eq!(accepted_signature(&status), Some(NodeStatus::SIGNATURE));
+        let other = Header::message(priority::LOW, 1092, 10);
+        assert_eq!(accepted_signature(&other), None);
+        let read = Header {
+            kind: TransferKind::Response,
+            ..request(Read::ID)
+        };
+        assert_eq!(accepted_signature(&read), Some(Read::SIGNATURE));
+        assert_eq!(
+            accepted_signature(&request(GetNodeInfo::ID)),
+            Some(GetNodeInfo::SIGNATURE)
+        );
+        // A NodeStatus-numbered service is not the message.
+        assert_eq!(heard_message_signature(&request(85)), None);
     }
 
     #[test]
