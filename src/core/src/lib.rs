@@ -23,4 +23,5 @@ pub mod protection;
 pub mod schedule;
 pub mod serial;
 pub mod status;
+pub mod update;
 pub mod vbat;
