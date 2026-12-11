@@ -169,7 +169,9 @@ nor glitch.
 **A cutoff stays off.** If the load was cut off before the reset, the held IO1 pad and the RTC
 latch carry it over. That's the existing reset handling, still unverified on hardware (PCB README
 bench step 6b). **Decided (Jessica, 2026-12-10): no update while the load is cut off.** DPS refuses
-BeginFirmwareUpdate then, so an update never relies on the pad hold.
+BeginFirmwareUpdate then, so an update never relies on the pad hold. A cutoff during the download
+ends the update with the old image still running. Once the new slot is selected there is nothing
+left to undo, so the restart waits until the cutoff is cleared, the same way it waits for idle.
 
 **Overcurrent is the gap.**
 - From the reset until `cutoff::init_hardware_path` arms the ETM link, nothing ties ALERT to
