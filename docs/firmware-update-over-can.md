@@ -10,10 +10,10 @@ which Amidala pushes DPS firmware updates over the shared DroneCAN bus.
 - **The parameter store doesn't move.** A new partition table keeps `nvs` at 0x9000, with the
   record's two sectors at 0x9000 and 0xA000 where they are now. The first update slot starts at
   0x10000, where the factory app is today.
-- **Every board built so far needs one USB reflash** to get the new partition table, and the
-  rollback bootloader if we use it. Saved parameters survive that reflash.
-- **Rollback needs a bootloader we build ourselves.** esp-bootloader-esp-idf 0.7 can select slots
-  and set image states. The bootloaders espflash ships are built without
+- **Every board built so far needs one USB reflash** to get the new partition table and the
+  rollback bootloader. Saved parameters survive that reflash.
+- **Rollback: yes, with a bootloader we build ourselves.** esp-bootloader-esp-idf 0.7 can select
+  slots and set image states. The bootloaders espflash ships are built without
   `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`, though, so a bad image would keep starting.
 - **The load stays on through the update reboot.** IO1 has no internal pull at or after reset, so
   the 100 k pull-down holds PWR_CUTOFF low.
@@ -111,6 +111,10 @@ The crate documents that rollback needs a second-stage bootloader built from ESP
 espflash flashes. Without it, an image left in New stays selected and starts again after every
 crash. A bad image would then need a USB reflash.
 
+**Decided (Jessica, 2026-12-10): use rollback.** The boards sit inside droids, so a bad image that
+can't reach the bus would otherwise mean opening the droid for a USB reflash. Every board needs one
+USB reflash for the partition table anyway, so the bootloader goes on at the same time.
+
 **To get rollback:**
 
 - Build the C5 bootloader once with ESP-IDF and that option, and commit the binary and its
@@ -118,6 +122,8 @@ crash. A bad image would then need a USB reflash.
 - Flash it with `espflash --bootloader` in the same one-time USB reflash.
 - Keep the bootloader's RTC clock on the internal oscillator. IO1 is the 32 kHz crystal pin, and a
   bootloader set up for an external 32 kHz crystal would drive it and turn the load off.
+- Match its flash mode and minimum chip revision to the module. Bench-check it on one board
+  (boot, an update, and a deliberate rollback, with IO1 on a scope) before it goes on any other.
 
 **With rollback, the sequence is:**
 
@@ -152,9 +158,8 @@ nor glitch.
 
 **A cutoff stays off.** If the load was cut off before the reset, the held IO1 pad and the RTC
 latch carry it over. That's the existing reset handling, still unverified on hardware (PCB README
-bench step 6b). Nothing flows while the load is off, so an update then is safe from overcurrent.
-Whether the load stays off through the reboot rests on that unverified hold, though (see the
-questions at the end).
+bench step 6b). **Decided (Jessica, 2026-12-10): no update while the load is cut off.** DPS refuses
+BeginFirmwareUpdate then, so an update never relies on the pad hold.
 
 **Overcurrent is the gap.**
 - From the reset until `cutoff::init_hardware_path` arms the ETM link, nothing ties ALERT to
@@ -169,14 +174,23 @@ questions at the end).
 
 1. **Accept an update only while the droid is idle.** DPS refuses BeginFirmwareUpdate unless all of
    these hold:
-   - the current is under a few amps;
-   - no cutoff is waiting for regen;
+   - the current has stayed under 2 A for the last 5 s;
+   - the load isn't cut off, and no cutoff is waiting for regen;
    - low battery isn't critical.
+
+   **Decided (Jessica, 2026-12-10): 2 A held for 5 s.** A typical droid averages under 1 A, so 2 A
+   leaves headroom for a parked droid's electronics while ruling out driving. The 5 s keeps a brief
+   servo twitch from counting.
+
+   The limit matters only at the reboot, not during the download. So DPS checks it when Amidala
+   asks to start, and again just before restarting. If the droid isn't idle then, DPS holds the
+   restart (the image stays written and verified) until it is, rather than aborting.
 
    Amidala should also update only a parked droid. Then the window has nothing to protect against
    short of a fault.
 2. **Arm the ETM path first.** Call `init_hardware_path` and `cutoff::init` straight after IO1 is
    set up, before the parameter load. That shortens the window by the time the flash init takes.
+   **Done in #42.**
 3. **Fix a bug found during this investigation**, which affects every reset today, not just
    updates:
    - The INA237 keeps its settings through an ESP32 reset, and its ALERT is latched
@@ -185,8 +199,8 @@ questions at the end).
    - At boot, `Ina237::init` reads DIAG_ALRT to release that latch, without looking at it. The ETM
      path and the ALERT interrupt only see a falling edge, so the event is lost. `poll_alert` runs
      too late to catch it.
-   - **Fix:** in `init`, read DIAG_ALRT first, and if the shunt-over-limit flag is set, trip an
-     overcurrent cutoff. It's a small change, with a host test for the flag decision.
+   - **Fixed in #42:** the firmware arms the cutoff path before the flash load, and trips on an
+     ALERT that's already low before the INA237 init releases the latch. Bench step 6c covers it.
 
 ## Image check: the PunderWorks app descriptor
 
@@ -227,20 +241,17 @@ revision a build supports, until the board can detect its own.
 
 ## Work, in order
 
-1. **The INA237 latched-alert fix and arming the ETM path earlier.** Neither depends on the update
-   feature.
-2. **The partition table and the `cargo flash` runner flags**, with the one-time USB reflash.
-   Decide first whether to include the rollback bootloader.
+1. **The INA237 latched-alert fix and arming the ETM path earlier:** done in #42.
+2. **The rollback bootloader, the partition table and the `cargo flash` runner flags**, with the
+   one-time USB reflash.
 3. **The DroneCAN file-transfer types and the update state machine in `dps-core`**, host-tested.
 4. **The flash writing and slot switching in the firmware**, plus the idle-only policy.
 5. **The PunderWorks descriptor**, once PunderCAN defines it.
 
-## Questions for Jessica
+## Decisions
 
-- **Rollback bootloader:** use it, at the cost of building and committing an ESP-IDF bootloader?
-  Without it, a bad image needs a USB reflash.
-- **Idle limit:** what current counts as "idle" for accepting an update? A few amps covers a parked
-  droid's electronics.
-- **Updating with the load cut off:** allow it? Nothing flows, so overcurrent isn't a concern. But
-  the load staying off through the reboot depends on the held IO1 pad, which isn't verified on
-  hardware yet (bench step 6b). Until it is, refusing is the cautious choice.
+Made by Jessica on 2026-12-10:
+
+- **Rollback:** yes, with an ESP-IDF bootloader built with `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`.
+- **Idle limit:** under 2 A for 5 s, checked at the start and again before the restart.
+- **Load cut off:** no update while the load is cut off.
