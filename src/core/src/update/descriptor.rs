@@ -241,8 +241,7 @@ mod tests {
     );
 
     fn bytes(d: &AppDescriptor) -> [u8; 80] {
-        // SAFETY: AppDescriptor is repr(C), 80 bytes, with no padding (the offsets are asserted).
-        unsafe { core::mem::transmute(*d) }
+        super::super::testing::descriptor_bytes(d)
     }
 
     #[test]
