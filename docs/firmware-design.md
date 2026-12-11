@@ -27,7 +27,8 @@ Values marked *(bench)* are starting points to confirm on a real board and pack.
   always wins.
 - **DPS owns the preset list.** Amidala reads the catalog from the board, so a new preset needs only
   a DPS firmware update.
-- **CAN:** DroneCAN on CAN 2.0B at 1 Mbps. Not CAN FD: Amidala's ESP32-S3 has classic CAN only.
+- **CAN:** DroneCAN on CAN 2.0B at 1 Mbps, sampling at 80 % (the PunderWorks standard). Not CAN FD:
+  Amidala's ESP32-S3 has classic CAN only.
 - **Serial:** the same data and commands as ASCII lines. Amidala V1 has no CAN, so serial is its
   only link.
 - **Both interfaces are always on.**
@@ -339,6 +340,13 @@ keep their defaults, and unknown indexes or out-of-range values are skipped.
 ## DroneCAN
 
 1 Mbps, CAN 2.0B, 29-bit IDs. Terminate the bus with J7 on the two end boards only.
+
+**Bit timing:** the PunderWorks standard, 1 Mbit/s sampling at 80 % (PunderCAN docs/design.md),
+SJW 3. On the C5 that's the 80 MHz PLL ÷ 4 = 20 MHz quanta, 20 tq per bit (1 + 10 + 5 + 4). The
+values live in `dps_core::dronecan::bit_timing`, host-tested for 1 Mbit/s and 80 %, and the firmware
+checks them against esp-hal's limits at compile time. 80 % is the one sample point every
+PunderWorks node can share: the ESP32-S3 and C3 TWAI reach it with 20 tq, and 87.5 % isn't usable
+on them.
 
 ### Messages
 

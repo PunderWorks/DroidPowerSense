@@ -122,6 +122,8 @@ GPIO26, 27 and 28 are strapping pins wired inside the module (module schematic);
 - The bus runs classic CAN 2.0B (DroneCAN at 1 Mbps), not FD, to match Amidala's ESP32-S3
   ([firmware-design.md](firmware-design.md#dronecan)). The C5 and the TCAN334G support FD, but the
   bus doesn't use it.
+- Bit timing is the PunderWorks standard: 1 Mbit/s sampling at 80 %, SJW 3 (prescaler 4 on the
+  80 MHz PLL, 20 tq: 1 + 10 + 5 + 4). See firmware-design.md, *DroneCAN*.
 - TWAI on IO8 (TX) and IO9 (RX), through a TCAN334G that is held in normal mode by its internal
   pull-downs. There are no transceiver control pins.
 - J5 (CAN IN) and J6 (CAN OUT) are wired in parallel.
