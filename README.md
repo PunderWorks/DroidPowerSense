@@ -147,6 +147,7 @@ Always connect battery negative through the XT60s.
 | [`docs/parts-to-buy.md`](docs/parts-to-buy.md) | The parts a builder buys and fits by hand, and which jumpers to fit |
 | [`docs/firmware-update-over-can.md`](docs/firmware-update-over-can.md) | Investigation: firmware updates over CAN (partition table, rollback, load safety, app descriptor) |
 | [`docs/firmware-requirements.md`](docs/firmware-requirements.md) | What the firmware must do for the hardware, pin map and peripheral setup |
+| [`bootloader/`](bootloader/README.md) | The ESP-IDF bootloader with rollback, built once, and the two-slot partition table that `cargo flash` uses |
 | `ci/` | The pinned Stackup CLI and the PCB sync check used by CI |
 | `src/` | Firmware (Rust, ESP32-C5): `core/` holds the host-tested logic, `firmware/` the ESP32-C5 adapters |
 

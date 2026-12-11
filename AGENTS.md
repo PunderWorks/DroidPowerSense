@@ -78,7 +78,10 @@ Amidala host.
   never builds the firmware for the host).
 - `cargo fw`: build the ESP32-C5 firmware. `cargo fw-clippy`: lint it.
 - `cargo flash`: build, flash over USB-C with `espflash` (`cargo install espflash --locked`), and
-  monitor the log.
+  monitor the log. Run it from the repo root: `espflash.toml` there supplies the rollback bootloader
+  and two-slot partition table from `bootloader/`, and the runner erases `otadata` on every flash.
+  Rebuilding the bootloader needs ESP-IDF (`bootloader/README.md`); never hand-edit
+  `bootloader.bin` or its `sdkconfig`.
 
 **Test coverage**
 - All new logic gets unit tests that run on the host (`cargo test`) with no hardware.

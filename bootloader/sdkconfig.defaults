@@ -1,0 +1,19 @@
+# The DroidPowerSense bootloader: ESP-IDF's, with application rollback enabled.
+# See README.md and docs/firmware-update-over-can.md.
+
+# Rollback: a new image boots once as PendingVerify; if it resets before marking itself valid,
+# the bootloader starts the previous image.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# The ESP32-C5HF4's 4 MB in-package flash, in DIO mode like espflash's default bootloader.
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+
+# The two-slot partition table, at the usual offset.
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_PARTITION_TABLE_OFFSET=0x8000
+
+# RTC clock on the internal oscillator. IO1 (PWR_CUTOFF) is the 32 kHz crystal pin: a bootloader
+# set up for an external 32 kHz crystal or oscillator would drive it and turn the load off.
+CONFIG_RTC_CLK_SRC_INT_RC=y
