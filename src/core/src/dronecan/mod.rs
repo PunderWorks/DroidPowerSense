@@ -1,5 +1,6 @@
 //! DroneCAN (UAVCAN v0) on classic CAN 2.0B: framing, serialization and the board's data types.
 //!
+//! - [`bit_timing`]: the PunderWorks bus timing, 1 Mbit/s sampling at 80 %.
 //! - [`bits`], [`float16`], [`crc`]: the wire encoding, matching libcanard bit for bit.
 //! - [`frame`]: 29-bit identifiers and tail bytes; [`tx`] splits a transfer into frames and
 //!   [`rx`] reassembles incoming ones.
@@ -9,6 +10,7 @@
 //! The protocol is specified in firmware-design.md, *DroneCAN*; the vendor definitions are in
 //! `dsdl/punderworks/`.
 
+pub mod bit_timing;
 pub mod bits;
 pub mod board;
 pub mod crc;

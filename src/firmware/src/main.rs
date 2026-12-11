@@ -29,6 +29,7 @@ use core::sync::atomic::Ordering;
 
 use dps_core::circuit::CircuitId;
 use dps_core::controller::Controller;
+use dps_core::dronecan::bit_timing;
 use dps_core::ina237::Settings;
 use dps_core::status::Event;
 use embassy_executor::Spawner;
@@ -36,7 +37,7 @@ use embassy_time::{Duration, Timer};
 use esp_backtrace as _;
 use esp_hal::Async;
 use esp_hal::analog::adc::{Adc, AdcCalCurve, AdcConfig, Attenuation, Error as AdcError};
-use esp_hal::canfd::{CanFd, Config as CanConfig, Timing};
+use esp_hal::canfd::{CanFd, ClockSource, Config as CanConfig, NOMINAL_TIMING_LIMITS, Timing};
 use esp_hal::flash::{Config as FlashConfig, Flash};
 use esp_hal::gpio::{Input, InputConfig, Io, Level, Output, OutputConfig};
 use esp_hal::i2c::master::{Config as I2cConfig, I2c};
@@ -49,13 +50,22 @@ use static_cell::StaticCell;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-/// 1 Mbit/s from the 80 MHz PLL: prescaler 5, 16 time quanta (1 + 7 + 5 + 3), sampling at 81 %.
-const CAN_TIMING: Timing = Timing {
-    baud_rate_prescaler: 5,
-    propagation_segment: 7,
-    phase_segment_1: 5,
-    phase_segment_2: 3,
-    sync_jump_width: 3,
+/// The PunderWorks bus timing from dps-core: 1 Mbit/s from the 80 MHz PLL, prescaler 4, 20 time
+/// quanta (1 + 10 + 5 + 4), sampling at 80 %. Host-tested there; checked against esp-hal here.
+const CAN_TIMING: Timing = {
+    let t = bit_timing::BUS;
+    Timing {
+        baud_rate_prescaler: t.prescaler,
+        propagation_segment: t.propagation_segment,
+        phase_segment_1: t.phase_segment_1,
+        phase_segment_2: t.phase_segment_2,
+        sync_jump_width: t.sync_jump_width,
+    }
+};
+const _: () = {
+    assert!(CAN_TIMING.is_valid(&NOMINAL_TIMING_LIMITS));
+    assert!(CAN_TIMING.bit_rate(bit_timing::CLOCK_HZ) == 1_000_000);
+    assert!(CAN_TIMING.sample_point_permille() == 800);
 };
 
 static CAN: StaticCell<CanFd<'static, Async>> = StaticCell::new();
@@ -173,7 +183,9 @@ async fn main(spawner: Spawner) -> ! {
     // TWAI: TX IO8, RX IO9.
     let can = match CanFd::new(
         p.TWAI0,
-        CanConfig::default().with_nominal_timing(CAN_TIMING),
+        CanConfig::default()
+            .with_clock_source(ClockSource::PllF80m)
+            .with_nominal_timing(CAN_TIMING),
     ) {
         Ok(can) => {
             let mut can = can.with_rx(p.GPIO9).with_tx(p.GPIO8).into_async();
