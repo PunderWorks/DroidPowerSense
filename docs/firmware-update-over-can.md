@@ -152,9 +152,8 @@ nor glitch.
 
 **A cutoff stays off.** If the load was cut off before the reset, the held IO1 pad and the RTC
 latch carry it over. That's the existing reset handling, still unverified on hardware (PCB README
-bench step 6b). Nothing flows while the load is off, so an update then is safe from overcurrent.
-Whether the load stays off through the reboot rests on that unverified hold, though (see the
-questions at the end).
+bench step 6b). **Decided (Jessica, 2026-12-10): no update while the load is cut off.** DPS refuses
+BeginFirmwareUpdate then, so an update never relies on the pad hold.
 
 **Overcurrent is the gap.**
 - From the reset until `cutoff::init_hardware_path` arms the ETM link, nothing ties ALERT to
@@ -170,7 +169,7 @@ questions at the end).
 1. **Accept an update only while the droid is idle.** DPS refuses BeginFirmwareUpdate unless all of
    these hold:
    - the current is under a few amps;
-   - no cutoff is waiting for regen;
+   - the load isn't cut off, and no cutoff is waiting for regen;
    - low battery isn't critical.
 
    Amidala should also update only a parked droid. Then the window has nothing to protect against
@@ -185,8 +184,8 @@ questions at the end).
    - At boot, `Ina237::init` reads DIAG_ALRT to release that latch, without looking at it. The ETM
      path and the ALERT interrupt only see a falling edge, so the event is lost. `poll_alert` runs
      too late to catch it.
-   - **Fix:** in `init`, read DIAG_ALRT first, and if the shunt-over-limit flag is set, trip an
-     overcurrent cutoff. It's a small change, with a host test for the flag decision.
+   - **Fixed in #42:** the firmware arms the cutoff path before the flash load, and trips on an
+     ALERT that's already low before the INA237 init. Bench step 6c covers it.
 
 ## Image check: the PunderWorks app descriptor
 
@@ -227,8 +226,7 @@ revision a build supports, until the board can detect its own.
 
 ## Work, in order
 
-1. **The INA237 latched-alert fix and arming the ETM path earlier.** Neither depends on the update
-   feature.
+1. **The INA237 latched-alert fix and arming the ETM path earlier:** done in #42.
 2. **The partition table and the `cargo flash` runner flags**, with the one-time USB reflash.
    Decide first whether to include the rollback bootloader.
 3. **The DroneCAN file-transfer types and the update state machine in `dps-core`**, host-tested.
@@ -241,6 +239,3 @@ revision a build supports, until the board can detect its own.
   Without it, a bad image needs a USB reflash.
 - **Idle limit:** what current counts as "idle" for accepting an update? A few amps covers a parked
   droid's electronics.
-- **Updating with the load cut off:** allow it? Nothing flows, so overcurrent isn't a concern. But
-  the load staying off through the reboot depends on the held IO1 pad, which isn't verified on
-  hardware yet (bench step 6b). Until it is, refusing is the cautious choice.
