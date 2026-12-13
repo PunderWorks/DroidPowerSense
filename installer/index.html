@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DroidPowerSense Firmware Installer</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #0f1117;
+      color: #e2e8f0;
+      min-height: 100vh;
+      padding: 2rem 1rem;
+    }
+
+    .container { max-width: 640px; margin: 0 auto; }
+
+    header { text-align: center; margin-bottom: 2rem; }
+    header h1 { font-size: 1.8rem; font-weight: 700; color: #63b3ed; letter-spacing: -0.5px; }
+    header p { margin-top: 0.5rem; color: #94a3b8; font-size: 0.95rem; line-height: 1.5; }
+    #release-line { margin-top: 0.75rem; font-size: 0.85rem; color: #718096; }
+    a { color: #63b3ed; }
+
+    .card {
+      background: #1a202c;
+      border: 1px solid #2d3748;
+      border-radius: 10px;
+      padding: 1.75rem;
+      margin-bottom: 1.25rem;
+    }
+    .card h2 { font-size: 1.15rem; font-weight: 600; margin-bottom: 0.6rem; }
+    .card p { color: #94a3b8; font-size: 0.9rem; line-height: 1.6; }
+
+    .steps {
+      list-style: decimal;
+      margin: 0.25rem 0 0 1.25rem;
+      color: #cbd5e0;
+      font-size: 0.92rem;
+      line-height: 2;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.6rem 1.4rem;
+      border-radius: 6px;
+      border: 1px solid #2d3748;
+      background: #2d3748;
+      color: #e2e8f0;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover:not(:disabled) { background: #3a4a5c; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-primary { background: #3182ce; border-color: #3182ce; color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: #2c72b8; }
+
+    .btn-row { display: flex; gap: 0.75rem; margin-top: 1.25rem; align-items: center; flex-wrap: wrap; }
+    #status { font-size: 0.85rem; color: #718096; }
+
+    .note { margin-top: 1rem; font-size: 0.8rem; color: #718096; line-height: 1.6; }
+
+    .box {
+      border-radius: 6px;
+      padding: 0.8rem 1rem;
+      font-size: 0.85rem;
+      line-height: 1.6;
+      margin-top: 1rem;
+      white-space: pre-wrap;
+    }
+    .box-error { background: rgba(229, 62, 62, 0.1); border: 1px solid #e53e3e; color: #fc8181; }
+    .box-warn { background: rgba(197, 144, 0, 0.1); border: 1px solid #c59000; color: #f6ad55; }
+
+    .prog-wrap { margin-top: 1.25rem; }
+    progress {
+      width: 100%;
+      height: 18px;
+      appearance: none;
+      -webkit-appearance: none;
+      border: 1px solid #2d3748;
+      background: #0f1117;
+      display: block;
+      border-radius: 4px;
+    }
+    progress::-webkit-progress-bar { background: #0f1117; border-radius: 4px; }
+    progress::-webkit-progress-value { background: #3182ce; border-radius: 4px; transition: width 0.3s ease; }
+    progress::-moz-progress-bar { background: #3182ce; }
+    .prog-pct { font: 500 11px/1 ui-monospace, Menlo, monospace; color: #718096; text-align: right; margin-top: 0.35rem; }
+
+    details { margin-top: 1rem; }
+    summary { cursor: pointer; font-size: 0.8rem; color: #718096; }
+    #log {
+      width: 100%;
+      margin-top: 0.5rem;
+      background: #0f1117;
+      border: 1px solid #2d3748;
+      border-radius: 6px;
+      color: #a0aec0;
+      font: 0.75rem/1.6 Menlo, Monaco, Consolas, monospace;
+      padding: 0.75rem;
+      resize: vertical;
+    }
+
+    .success {
+      border: 1px solid #2d7a2d;
+      background: rgba(45, 122, 45, 0.1);
+      color: #68d391;
+      padding: 1.5rem;
+      text-align: center;
+      line-height: 1.9;
+      border-radius: 8px;
+    }
+    .success .icon { font-size: 2rem; display: block; }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+<div class="container">
+
+  <header>
+    <h1>DroidPowerSense Firmware Installer</h1>
+    <p>Installs the latest firmware on a DroidPowerSense board over USB, right from this page.<br>
+      The board's saved settings (battery preset and limits) are kept.</p>
+    <div id="release-line">Checking for the latest firmware…</div>
+  </header>
+
+  <div id="no-serial" class="box box-warn hidden">This browser can't talk to USB devices. Open this page in Chrome or Edge on a computer. Safari, Firefox and phones can't install firmware.</div>
+
+  <div id="install-card" class="card">
+    <h2>Install</h2>
+    <ol class="steps">
+      <li>Switch the droid off with its remote switch. The board restarts while it installs, which
+        clears a power cutoff; with the switch off, the droid stays off.</li>
+      <li>Plug the ESP32-C5 module's USB-C into this computer with a data cable.</li>
+      <li>Click <strong>Install</strong> and choose the board in the list that opens.</li>
+    </ol>
+
+    <div class="btn-row">
+      <button class="btn btn-primary" id="btn-install" disabled>Install</button>
+      <span id="status"></span>
+    </div>
+
+    <div class="prog-wrap hidden" id="prog-wrap">
+      <progress id="prog" value="0" max="100"></progress>
+      <div class="prog-pct" id="prog-pct">0%</div>
+    </div>
+
+    <div id="error" class="box box-error hidden"></div>
+
+    <details id="log-wrap" class="hidden">
+      <summary>Details</summary>
+      <textarea id="log" rows="10" readonly></textarea>
+    </details>
+
+    <p class="note">Takes under a minute. Don't unplug the board while it installs.
+      Nothing in the list? Try another cable: some only charge.<br>
+      Boards on a CAN bus can also be updated from Amidala, without a cable.</p>
+  </div>
+
+  <div id="done-card" class="card hidden">
+    <div class="success">
+      <span class="icon">&#10003;</span>
+      <span id="done-text">Installed.</span><br>
+      The board is restarting. Amidala shows the version in the board's node info.
+    </div>
+    <div class="btn-row">
+      <button class="btn" id="btn-again">Install on another board</button>
+    </div>
+  </div>
+
+</div>
+
+<script src="flasher.js"></script>
+<script>
+'use strict';
+
+// Written next to this page by the installer workflow
+// (scripts/installer_manifest.py); firmware files are under firmware/.
+const MANIFEST_URL = 'firmware/manifest.json';
+// Espressif's USB vendor ID: the C5's USB Serial/JTAG port.
+const ESPRESSIF_USB_VENDOR_ID = 0x303a;
+
+let manifest = null;
+const $ = (id) => document.getElementById(id);
+
+function log(msg) {
+  const el = $('log');
+  el.value += (el.value ? '\n' : '') + msg;
+  el.scrollTop = el.scrollHeight;
+}
+
+function setStatus(msg) { $('status').textContent = msg; }
+
+function setProgress(written, total) {
+  $('prog-wrap').classList.remove('hidden');
+  const pct = total > 0 ? Math.round((written / total) * 100) : 0;
+  $('prog').value = pct;
+  $('prog-pct').textContent = pct + '%';
+}
+
+function showError(msg) {
+  $('error').textContent = msg;
+  $('error').classList.remove('hidden');
+}
+
+async function loadManifest() {
+  const line = $('release-line');
+  try {
+    const resp = await fetch(MANIFEST_URL, { cache: 'no-store' });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    if (!data.available) {
+      line.textContent = 'No firmware has been published yet.';
+      return;
+    }
+    manifest = data;
+    line.textContent = `Latest firmware: ${data.version} `;
+    if (data.releaseUrl) {
+      const link = document.createElement('a');
+      link.href = data.releaseUrl;
+      link.textContent = '(what\'s new)';
+      link.target = '_blank';
+      link.rel = 'noopener';
+      line.appendChild(link);
+    }
+    $('btn-install').disabled = !('serial' in navigator);
+  } catch (e) {
+    line.textContent = 'Could not check for the latest firmware. Reload to try again.';
+  }
+}
+
+// otadata has no file: it's written as erased flash (0xFF).
+async function download(part) {
+  if (part.erase) return new Uint8Array(part.size).fill(0xff);
+  const resp = await fetch(`firmware/${part.file}`, { cache: 'no-store' });
+  if (!resp.ok) throw new Error(`Download of ${part.name} failed: HTTP ${resp.status}`);
+  const buf = new Uint8Array(await resp.arrayBuffer());
+  if (buf.length !== part.size) {
+    throw new Error(`Download of ${part.name} was incomplete. Reload and try again.`);
+  }
+  return buf;
+}
+
+$('btn-install').addEventListener('click', async () => {
+  $('error').classList.add('hidden');
+  let port;
+  try {
+    port = await navigator.serial.requestPort({
+      filters: [{ usbVendorId: ESPRESSIF_USB_VENDOR_ID }],
+    });
+  } catch (e) {
+    // Closing the list without picking isn't an error.
+    if (e.name !== 'NotFoundError') showError(`Could not open the board: ${e.message}`);
+    return;
+  }
+
+  $('btn-install').disabled = true;
+  $('log').value = '';
+  $('log-wrap').classList.remove('hidden');
+  log(`DroidPowerSense firmware ${manifest.version} (${manifest.commit})`);
+  try {
+    setStatus('Downloading…');
+    const images = [];
+    for (const part of manifest.parts) images.push(await download(part));
+    await flashFirmware(port, manifest, images, {
+      onProgress: setProgress,
+      onLog: log,
+      onStatus: setStatus,
+    });
+    $('done-text').textContent = `Installed firmware ${manifest.version}.`;
+    $('install-card').classList.add('hidden');
+    $('done-card').classList.remove('hidden');
+  } catch (e) {
+    showError(e.message || String(e));
+    setStatus('Not installed');
+    $('log-wrap').open = true;
+  } finally {
+    $('btn-install').disabled = false;
+  }
+});
+
+$('btn-again').addEventListener('click', () => {
+  $('done-card').classList.add('hidden');
+  $('install-card').classList.remove('hidden');
+  $('prog-wrap').classList.add('hidden');
+  $('log-wrap').classList.add('hidden');
+  setStatus('');
+});
+
+if (!('serial' in navigator)) $('no-serial').classList.remove('hidden');
+loadManifest();
+</script>
+</body>
+</html>

@@ -53,5 +53,8 @@ to a newer ESP-IDF.
 `otadata` on every USB flash. Without that, after a CAN update has selected `ota_1`, a USB flash
 would write `ota_0` while the bootloader kept starting `ota_1`.
 
+The [web firmware installer](https://punderworks.github.io/DroidPowerSense/) writes the same
+images and erases `otadata` the same way (`scripts/installer_manifest.py`).
+
 The first flash with this table moves a board from espflash's default table. The parameter record
 stays where it is (`nvs` still starts at 0x9000), so saved settings survive.
