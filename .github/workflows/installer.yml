@@ -66,12 +66,17 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       # The page and the packaging script come from main, whatever the event.
+      # main and the release are checked out side by side, never one inside the
+      # other: Cargo merges every parent folder's .cargo/config.toml, so the
+      # release's build got both copies' rustflags, -Tlinkall.x twice, and
+      # failed to link (v0.1.0: "region 'RAM' already defined").
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
+          path: main
 
       - name: Test the packaging script
-        run: python3 -m unittest discover -s scripts -p 'test_installer_manifest.py'
+        run: python3 -m unittest discover -s main/scripts -p 'test_installer_manifest.py'
 
       - name: Find the latest release
         id: release
@@ -118,15 +123,15 @@ jobs:
       - name: Assemble the site
         run: |
           mkdir -p _site
-          cp -R installer/. _site/
+          cp -R main/installer/. _site/
           if [ -n "${{ steps.release.outputs.tag }}" ]; then
-            python3 scripts/installer_manifest.py --root release \
+            python3 main/scripts/installer_manifest.py --root release \
               --elf release/target/riscv32imac-unknown-none-elf/release/dps-firmware \
               --tag "${{ steps.release.outputs.tag }}" \
               --release-url "${{ steps.release.outputs.url }}" \
               --out _site/firmware
           else
-            python3 scripts/installer_manifest.py --none --out _site/firmware
+            python3 main/scripts/installer_manifest.py --none --out _site/firmware
           fi
 
       - name: Attach the images to the release
