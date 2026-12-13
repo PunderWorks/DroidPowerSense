@@ -18,6 +18,7 @@ jobs:
       pcb: ${{ github.event_name != 'pull_request' || steps.filter.outputs.pcb == 'true' }}
       firmware: ${{ github.event_name != 'pull_request' || steps.filter.outputs.firmware == 'true' }}
       dsdl: ${{ github.event_name != 'pull_request' || steps.filter.outputs.dsdl == 'true' }}
+      installer: ${{ github.event_name != 'pull_request' || steps.filter.outputs.installer == 'true' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -43,6 +44,15 @@ jobs:
               - '.github/workflows/ci.yml'
             dsdl:
               - 'dsdl/**'
+              - '.github/workflows/ci.yml'
+            installer:
+              - 'installer/**'
+              - 'scripts/installer_manifest.py'
+              - 'scripts/test_installer_manifest.py'
+              - 'src/firmware/Cargo.toml'
+              - 'bootloader/**'
+              - 'espflash.toml'
+              - '.github/workflows/installer.yml'
               - '.github/workflows/ci.yml'
 
   # ── Stackup hardware design ───────────────────────────────────────────────
@@ -199,6 +209,23 @@ jobs:
       - name: Compare dsdl/punderworks
         run: diff -r dsdl/punderworks pundercan/dsdl/punderworks
 
+  # ── Firmware installer packaging ─────────────────────────────────────────
+  # scripts/installer_manifest.py lays out the web installer's images
+  # (.github/workflows/installer.yml, which deploys from main). Its tests run
+  # here so a PR can't break the next deploy.
+  installer:
+    name: Installer Packaging Tests
+    needs: changes
+    if: needs.changes.outputs.installer == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Test the packaging script
+        run: python3 -m unittest discover -s scripts -p 'test_installer_manifest.py'
+
   # ── Single required check ─────────────────────────────────────────────────
   # The one status check to require on main. Jobs above may be skipped when a
   # PR doesn't touch their area; this job always runs and fails if any job
@@ -207,7 +234,7 @@ jobs:
   ci-result:
     name: CI Result
     if: always()
-    needs: [changes, stackup, firmware, dsdl]
+    needs: [changes, stackup, firmware, dsdl, installer]
     runs-on: ubuntu-latest
 
     steps:

@@ -27,6 +27,9 @@ before changing the hardware, and add to it rather than re-deciding something al
   (the `dsdl_signatures` test prints new values) in one PR. Amidala generates from PunderCAN.
 - `standoff/` — the printable 10 mm mounting standoff (Fusion `.f3d` source, with STEP/STL exported
   from it).
+- `installer/` — the web firmware installer (Web Serial, esptool-js 0.7.1 vendored), deployed to
+  GitHub Pages by `.github/workflows/installer.yml` with the latest release's images, packaged by
+  `scripts/installer_manifest.py` (tested by `scripts/test_installer_manifest.py`).
 - `src/` — firmware (Rust, ESP32-C5), a Cargo workspace rooted at the repo's `Cargo.toml`:
   `src/core/` (`dps-core`, all logic, `no_std`, host-tested) and `src/firmware/` (`dps-firmware`,
   the ESP32-C5 binary: thin peripheral adapters).
@@ -82,6 +85,13 @@ Amidala host.
   and two-slot partition table from `bootloader/`, and the runner erases `otadata` on every flash.
   Rebuilding the bootloader needs ESP-IDF (`bootloader/README.md`); never hand-edit
   `bootloader.bin` or its `sdkconfig`.
+
+**Releasing:** bump `version` in `src/firmware/Cargo.toml` (the descriptor and GetNodeInfo report
+it), land that PR, then publish a GitHub release tagged `v<version>`. The installer workflow builds the
+tag, refuses a tag that doesn't match the version, attaches the images to the release
+(`dps-<version>-firmware.bin` is also the image Amidala sends over CAN) and redeploys the installer.
+The installer writes what `cargo flash` writes: bootloader at 0x2000, table at 0x8000, otadata
+erased, app in ota_0, and leaves NVS alone. Keep the two in step.
 
 **Test coverage**
 - All new logic gets unit tests that run on the host (`cargo test`) with no hardware.

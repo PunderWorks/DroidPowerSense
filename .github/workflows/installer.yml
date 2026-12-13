@@ -1,0 +1,162 @@
+# Publishes the web firmware installer (installer/) to GitHub Pages with the
+# firmware of the latest published release beside it, so the page always
+# installs that release. The firmware is built from the release's own tag and
+# served from the same site: no cross-origin downloads, no GitHub API from the
+# browser. The same images are attached to the release: firmware.bin is also
+# the image Amidala sends for an update over CAN.
+#
+# Runs when a release is published, when the installer itself changes on main,
+# and by hand. Each run rebuilds the latest release, so a page change never
+# ships firmware that wasn't released. With no release yet it deploys the
+# page with an empty manifest, and the page says nothing has been published.
+#
+# A release doesn't build in its own run: that run belongs to the tag, and the
+# github-pages environment only takes deploys from main (the Snips installer's
+# v1.2.1 deploy was refused), so the release job starts this workflow on main.
+#
+# The release tag must be v<version> of src/firmware/Cargo.toml.
+name: Firmware installer
+
+on:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+    paths:
+      - "installer/**"
+      - "scripts/installer_manifest.py"
+      - ".github/workflows/installer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write  # attach the images to the release
+  pages: write
+  id-token: write
+
+# One deploy at a time; never cancel one partway.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  # The version that `cargo flash` was checked against: the packaging script
+  # compares every image with its merged image.
+  ESPFLASH_VERSION: v4.7.0
+
+jobs:
+  # GITHUB_TOKEN may start a workflow_dispatch run, unlike most events.
+  release:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Run the installer on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh workflow run installer.yml --repo "$GITHUB_REPOSITORY"
+          --ref "${{ github.event.repository.default_branch }}"
+
+  build:
+    if: github.event_name != 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # The page and the packaging script come from main, whatever the event.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Test the packaging script
+        run: python3 -m unittest discover -s scripts -p 'test_installer_manifest.py'
+
+      - name: Find the latest release
+        id: release
+        run: |
+          if tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null); then
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            echo "url=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url -q .url)" >> "$GITHUB_OUTPUT"
+            echo "Latest release: $tag"
+          else
+            echo "No release published yet."
+          fi
+
+      - name: Check out the release
+        if: steps.release.outputs.tag != ''
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.release.outputs.tag }}
+          path: release
+
+      # The toolchain and target come from the release's rust-toolchain.toml.
+      - name: Install Rust
+        if: steps.release.outputs.tag != ''
+        working-directory: release
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.release.outputs.tag != ''
+        with:
+          workspaces: release
+
+      - name: Install espflash
+        if: steps.release.outputs.tag != ''
+        run: |
+          gh release download "$ESPFLASH_VERSION" --repo esp-rs/espflash \
+            --pattern 'espflash-x86_64-unknown-linux-musl.zip' --dir "$RUNNER_TEMP"
+          unzip -o "$RUNNER_TEMP/espflash-x86_64-unknown-linux-musl.zip" -d "$RUNNER_TEMP/espflash"
+          echo "$RUNNER_TEMP/espflash" >> "$GITHUB_PATH"
+
+      - name: Build the release firmware
+        if: steps.release.outputs.tag != ''
+        working-directory: release
+        run: cargo build --locked -p dps-firmware --release --target riscv32imac-unknown-none-elf
+
+      - name: Assemble the site
+        run: |
+          mkdir -p _site
+          cp -R installer/. _site/
+          if [ -n "${{ steps.release.outputs.tag }}" ]; then
+            python3 scripts/installer_manifest.py --root release \
+              --elf release/target/riscv32imac-unknown-none-elf/release/dps-firmware \
+              --tag "${{ steps.release.outputs.tag }}" \
+              --release-url "${{ steps.release.outputs.url }}" \
+              --out _site/firmware
+          else
+            python3 scripts/installer_manifest.py --none --out _site/firmware
+          fi
+
+      - name: Attach the images to the release
+        if: steps.release.outputs.tag != ''
+        run: |
+          tag="${{ steps.release.outputs.tag }}"
+          version=$(python3 -c "import json; print(json.load(open('_site/firmware/manifest.json'))['version'])")
+          # Staged outside the checkout, so a glob can only pick up these files.
+          staging="$RUNNER_TEMP/release-images"
+          mkdir -p "$staging"
+          for f in _site/firmware/"$version"/*.bin; do
+            cp "$f" "$staging/dps-$version-$(basename "$f")"
+          done
+          cp _site/firmware/manifest.json "$staging/dps-$version-manifest.json"
+          gh release upload "$tag" "$staging"/* --repo "$GITHUB_REPOSITORY" --clobber
+
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  # Upload and deploy are separate jobs, as in GitHub's Pages templates:
+  # deploying in the same job sometimes finds no artifact yet.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

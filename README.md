@@ -4,6 +4,10 @@ An inline battery power switch, protection and telemetry board for droid builds.
 battery and the rest of the droid, switches the main power from a small remote switch, protects the
 droid's electronics, and reports battery voltage and current over CAN (DroneCAN) and UART.
 
+**Install or update the firmware:** the
+[web firmware installer](https://punderworks.github.io/DroidPowerSense/) flashes the latest release
+over USB from Chrome or Edge, and keeps the board's saved settings.
+
 <p align="center">
   <img src="PCB/assets/DroidPowerSense-v1.1-front.png" alt="DroidPowerSense v1.1, front, blue solder mask: XT60 in and out along the top, the ESP32-C5 module in the middle, the remote-switch header with R28 above it on the left, CAN, UART and jumpers on the right" width="49%">
   <img src="PCB/assets/DroidPowerSense-v1.1-rear.png" alt="DroidPowerSense v1.1, back, blue solder mask: the marked heatsink area under the power stage, the PunderWorks logo, the V1.1 label and the repository QR code" width="49%">
@@ -148,6 +152,7 @@ Always connect battery negative through the XT60s.
 | [`docs/firmware-update-over-can.md`](docs/firmware-update-over-can.md) | Investigation: firmware updates over CAN (partition table, rollback, load safety, app descriptor) |
 | [`docs/firmware-requirements.md`](docs/firmware-requirements.md) | What the firmware must do for the hardware, pin map and peripheral setup |
 | [`bootloader/`](bootloader/README.md) | The ESP-IDF bootloader with rollback, built once, and the two-slot partition table that `cargo flash` uses |
+| [`installer/`](installer/) | The web firmware installer, published to GitHub Pages with the latest release's firmware by `.github/workflows/installer.yml` |
 | `ci/` | The pinned Stackup CLI and the PCB sync check used by CI |
 | `src/` | Firmware (Rust, ESP32-C5): `core/` holds the host-tested logic, `firmware/` the ESP32-C5 adapters |
 
