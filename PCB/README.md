@@ -270,7 +270,8 @@ V1.1.
 
 **Fab files** are in [`production/`](production/): Gerbers + job file (1.6 mm) and PTH/NPTH
 drills with maps in `production/gerbers/`; the purchasing BOM (`stackup bom`) and the placement file in
-`production/bom/`. The placement file lists only assembler-placed parts (70 on the v1.1 board): the BOM's hand-soldered
+`production/bom/`; and `production/DroidPowerSense-gerbers.zip`, the Gerbers, job file and drills
+(not the drill maps) in one flat zip for uploading to the fab. The placement file lists only assembler-placed parts (70 on the v1.1 board): the BOM's hand-soldered
 parts (connectors, module, sockets, loose jumper shunts) are left out to match its DNP column. The
 sync marks every `hand=#true` footprint *Exclude from position files* and *Exclude from BOM*, so
 `kicad-cli` and the PCBWay plugin leave them out on their own.
@@ -285,6 +286,8 @@ $K pcb export gerbers --board-plot-params -o PCB/production/gerbers/ $B
 $K pcb export drill --excellon-separate-th --generate-map --map-format gerberx2 -o PCB/production/gerbers/ $B
 $K pcb export pos --format csv --units mm --side both -o PCB/production/bom/DroidPowerSense-pos.csv $B
 stackup bom PCB/stackup/board.kdl --locked -o PCB/production/bom/DroidPowerSense-bom.csv
+(cd PCB/production && rm -f DroidPowerSense-gerbers.zip && \
+  zip -j -X DroidPowerSense-gerbers.zip $(ls gerbers/*.gbr gerbers/*.gbrjob gerbers/*.drl | grep -v drl_map))
 ```
 
 ## Verification

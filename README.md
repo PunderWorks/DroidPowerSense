@@ -171,7 +171,7 @@ Always connect battery negative through the XT60s.
 | [`PCB/README.md`](PCB/README.md) | Hardware design: requirements, circuit, decisions, layout, accepted risks and bench checklist |
 | [`PCB/stackup/`](PCB/stackup/) | The electrical design in [Stackup](https://github.com/stackup-eda/stackup) KDL (`board.kdl`, `parts.kdl`); there are no KiCad schematics |
 | `PCB/DroidPowerSense.kicad_pcb` | The KiCad 10 board, synced from the Stackup design |
-| [`PCB/production/`](PCB/production/) | Fab files: Gerbers and drills, purchasing BOM, placement file |
+| [`PCB/production/`](PCB/production/) | Fab files: Gerbers and drills (also zipped for upload), purchasing BOM, placement file |
 | [`PCB/datasheets/`](PCB/datasheets/) | Manufacturer datasheets, with source and hash in `manifest.json` |
 | [`PCB/libraries/`](PCB/libraries/) | Custom footprints and 3D models (XT60PW, socketed ESP32 module) |
 | [`scripts/spice/`](scripts/spice/README.md) | ngspice simulations of the power switch and UART level shifters, and an SOA checker |
