@@ -208,7 +208,7 @@ python3 scripts/spice/test_soa.py             # SOA checker unit tests
 - **Parts:** the BOM lists Mouser and DigiKey numbers (LCSC where available). The XT60 connectors
   (Amass) and the ESP32-C5-Zero-M module (Waveshare) come from their own channels.
 - **Hand assembly:** the connectors, jumpers, module sockets and module are through-hole and
-  hand-soldered; the placement file lists only the 69 surface-mount parts.
+  hand-soldered; the placement file lists only the 70 surface-mount parts.
 
 ## License
 
