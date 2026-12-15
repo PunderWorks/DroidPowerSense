@@ -39,6 +39,33 @@ socketed ESP32-C5-Zero module:
 - **Two-circuit droids:** a circuit ID jumper lets two boards (one per circuit) identify themselves.
 - **Serviceable:** the ESP32-C5 module plugs into sockets and programs over its own USB-C.
 
+## In Amidala
+
+[Amidala](https://github.com/PunderWorks/Amidala) shows each board on its power page, whether it's
+connected over CAN or serial. These example screens show a droid with two circuits.
+
+The overview: battery and load voltage, current and charge for each circuit, the session's peak
+draw, load cutoff and restore, and logging to the SD card.
+
+<p align="center">
+  <img src="docs/images/amidala-power-overview.png" alt="Amidala's power page with two circuit cards. Circuit 1 on CAN node 61: load on, battery 19.40 V, output 19.35 V, 1.8 A, 64 % charge on an 18V/20V Max tool pack, session peak 9.1 A. Circuit 2 on Serial 2: load on, 24.10 V, 6.2 A, unconfigured with a warning that no battery is chosen. Below, the power log settings and two CSV log files on the SD card" width="80%">
+</p>
+
+One circuit in detail: current over the last 5, 15 or 30 minutes (average, min to max, battery
+voltage and session peaks), and the highest draws with what the droid was doing at the time.
+
+<p align="center">
+  <img src="docs/images/amidala-power-circuit.png" alt="Circuit 1's detail view: the readings, cut off and restore buttons, a 15-minute graph of average current with its min-to-max band, the falling battery voltage and two session-peak dots, and a session peaks list: 9.1 A after a Leia message with motors idle, 7.3 A with the dome moving" width="80%">
+</p>
+
+Settings: the battery preset and capacity (or let the board learn it), what the circuit powers so
+Amidala can stop the motors on a low battery or a cutoff, recent events, and the board's advanced
+parameters such as the overcurrent limit, CAN node ID and serial baud rate.
+
+<p align="center">
+  <img src="docs/images/amidala-power-settings.png" alt="Circuit settings: battery preset 18V/20V Max tool pack (Li-ion 5S, 16.00 to 20.50 V), capacity 0 to learn it, checkboxes for what the circuit powers (Amidala, foot motors, dome motor, other electronics), a recent board-started event, and advanced parameters OC_LIMIT_A 40, LOWBATT_ACTION, LOWBATT_COUNTDOWN_S, CAN_NODE_ID, CAN_FAST_RATE_HZ, SERIAL_BAUD and SERIAL_RATE_HZ, with restart and restore-defaults buttons" width="80%">
+</p>
+
 ## How it fits in a droid
 
 ```
