@@ -20,11 +20,6 @@ before changing the hardware, and add to it rather than re-deciding something al
   (90 × 66 mm) are the earlier generators, kept for their helpers. `scripts/stitch_gnd.py` adds GND
   stitching and decoupling-cap ground vias (KiCad's Python; refill zones before and after; safe to
   rerun).
-- `dsdl/punderworks/` — the DroneCAN vendor types (`.uavcan`): an exact copy of
-  [PunderCAN](https://github.com/PunderWorks/PunderCAN)'s, pinned by `dsdl/PUNDERCAN_COMMIT` and
-  checked by CI. Never edit it here. A change starts in PunderCAN (its `docs/ids.md` assigns IDs);
-  then bump the pin, copy the folder, and update the constants in `src/core/src/dronecan/types/`
-  (the `dsdl_signatures` test prints new values) in one PR. Amidala generates from PunderCAN.
 - `standoff/` — the printable 10 mm mounting standoff (Fusion `.f3d` source, with STEP/STL exported
   from it).
 - `installer/` — the web firmware installer (Web Serial, esptool-js 0.7.1 vendored), deployed to
@@ -32,7 +27,13 @@ before changing the hardware, and add to it rather than re-deciding something al
   `scripts/installer_manifest.py` (tested by `scripts/test_installer_manifest.py`).
 - `src/` — firmware (Rust, ESP32-C5), a Cargo workspace rooted at the repo's `Cargo.toml`:
   `src/core/` (`dps-core`, all logic, `no_std`, host-tested) and `src/firmware/` (`dps-firmware`,
-  the ESP32-C5 binary: thin peripheral adapters).
+  the ESP32-C5 binary: thin peripheral adapters). The DroneCAN protocol itself (wire encoding,
+  transfers, the standard and `punderworks.*` types, the firmware-update logic) is the `pundercan`
+  crate from [PunderCAN](https://github.com/PunderWorks/PunderCAN)'s `rust/`, a git dependency
+  pinned by tag in the root `Cargo.toml`. Never copy it here: a change starts in PunderCAN (its
+  `docs/ids.md` assigns IDs), then DPS bumps the tag. DPS keeps only its own parts: what it puts
+  in each message (`dronecan/board.rs`), its parameter table, the transfers it accepts, and its
+  update rules (`update/`: idle load, the marker at 0xB000). Amidala generates from PunderCAN.
 
 ## Git workflow
 
@@ -57,8 +58,7 @@ KiCad schematics (there are none). Hardware work follows the `pcb-design` skill.
 - Source parts from Mouser and DigiKey first (LCSC numbers are recorded but JLCPCB is not the
   planned assembler). Connectors, headers and the ESP32 module sockets are hand-soldered.
 - CI (`.github/workflows/ci.yml`) runs the Stackup check, BOM check and PCB sync check on PCB
-  changes only; firmware jobs (ESP32 build + unit tests) run only on firmware changes; the DSDL
-  check (`dsdl/punderworks/` against PunderCAN at the pin) runs on `dsdl/` changes. The
+  changes only; firmware jobs (ESP32 build + unit tests) run only on firmware changes. The
   only required check on `main` should be `CI Result`; add any new job to its `needs` list.
 
 ## Firmware

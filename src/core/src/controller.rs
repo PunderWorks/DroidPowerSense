@@ -8,9 +8,6 @@
 use crate::battery::{BatteryEstimator, Estimate, Sample};
 use crate::circuit::CircuitId;
 use crate::dronecan::board;
-use crate::dronecan::types::power::{BatteryInfo, CircuitStatus};
-use crate::dronecan::types::protocol::NodeStatus;
-use crate::dronecan::types::punderworks::BoardStatus;
 use crate::latch::Latched;
 use crate::low_battery::LowBatteryMonitor;
 use crate::params::{ParamId, Params};
@@ -18,9 +15,12 @@ use crate::preset::Preset;
 use crate::protection::CutoffController;
 use crate::serial::{BatteryLine, StatusLine};
 use crate::status::{CutoffReason, Event, StatusFlags};
+use crate::update::UpdateLoad;
 use crate::update::idle::IdleTracker;
-use crate::update::transfer::Load;
 use crate::vbat;
+use pundercan::dronecan::types::power::{BatteryInfo, CircuitStatus};
+use pundercan::dronecan::types::protocol::NodeStatus;
+use pundercan::dronecan::types::punderworks::power::BoardStatus;
 
 /// INA237 readings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,9 +270,9 @@ impl Controller {
 
     /// The load, for a firmware update: idle (under 2 A for 5 s, by the INA237), cut off (or a
     /// cutoff waiting for regen), and whether low battery is critical.
-    pub fn update_load(&self, now_ms: u64) -> Load {
+    pub fn update_load(&self, now_ms: u64) -> UpdateLoad {
         let flags = self.flags();
-        Load {
+        UpdateLoad {
             idle: self.idle.is_idle(now_ms),
             cut_off: flags.cutoff || flags.cutoff_pending_regen,
             battery_critical: flags.low_batt_critical,

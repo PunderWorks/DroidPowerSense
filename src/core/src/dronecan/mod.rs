@@ -1,27 +1,18 @@
-//! DroneCAN (UAVCAN v0) on classic CAN 2.0B: framing, serialization and the board's data types.
+//! DroneCAN on this board. The protocol itself (wire encoding, frames, transfers, the standard and
+//! PunderWorks data types) is the `pundercan` crate; this module holds what is DPS's own:
 //!
-//! - [`bit_timing`]: the PunderWorks bus timing, 1 Mbit/s sampling at 80 %.
-//! - [`bits`], [`float16`], [`crc`]: the wire encoding, matching libcanard bit for bit.
-//! - [`frame`]: 29-bit identifiers and tail bytes; [`tx`] splits a transfer into frames and
-//!   [`rx`] reassembles incoming ones.
-//! - [`types`]: the messages and services, standard and `punderworks.power`.
 //! - [`board`]: what this board puts in each message.
+//! - [`param`]: the parameter table, served through `pundercan::dronecan::param`.
+//! - Here: which transfers this node takes in, and the receive buffer they need.
 //!
 //! The protocol is specified in firmware-design.md, *DroneCAN*; the vendor definitions are in
-//! `dsdl/punderworks/`.
+//! PunderCAN's `dsdl/punderworks/`.
 
-pub mod bit_timing;
-pub mod bits;
 pub mod board;
-pub mod crc;
-pub mod float16;
-pub mod frame;
 pub mod param;
-pub mod rx;
-pub mod tx;
-pub mod types;
 
 use frame::{Header, TransferKind};
+use pundercan::dronecan::{frame, types};
 use types::Service;
 
 /// Payload capacity for incoming transfers: the largest the board accepts, a `file.Read` response
@@ -43,7 +34,7 @@ const fn max(a: usize, b: usize) -> usize {
 pub fn served_request_signature(header: &Header) -> Option<u64> {
     use types::file::BeginFirmwareUpdate;
     use types::protocol::{ExecuteOpcode, GetNodeInfo, GetSet, RestartNode};
-    use types::punderworks::{Command, GetBatteryPreset};
+    use types::punderworks::power::{Command, GetBatteryPreset};
 
     if header.kind != TransferKind::Request {
         return None;
@@ -106,7 +97,7 @@ mod tests {
     use frame::priority;
     use types::Message;
     use types::protocol::{GetNodeInfo, GetSet, NodeStatus};
-    use types::punderworks::GetBatteryPreset;
+    use types::punderworks::power::GetBatteryPreset;
 
     fn request(id: u8) -> Header {
         Header {

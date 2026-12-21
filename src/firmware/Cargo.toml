@@ -27,4 +27,5 @@ esp-println = { version = "0.19.0", features = ["esp32c5", "log-04"] }
 esp-rtos = { version = "0.5.0", features = ["esp32c5", "embassy", "log-04"] }
 log = "0.4"
 nb = "1.1"
+pundercan.workspace = true
 static_cell = "2.1.1"
