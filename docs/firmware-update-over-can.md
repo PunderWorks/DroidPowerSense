@@ -3,7 +3,8 @@
 Status: implemented, not yet tried on hardware. Written 2026-12-10 as an investigation for the
 Amidala v2.0 plan, in which Amidala pushes DPS firmware updates over the shared DroneCAN bus. The
 updatee follows PunderCAN's design (docs/design.md, "Firmware update"). The logic is
-`dps_core::update`, and the firmware side is `src/firmware/src/update.rs` and `storage.rs`.
+the `pundercan` crate's `update` (shared with the other PunderWorks Rust boards), with DPS's own
+rules (when the load allows an update, where the marker lives) in `dps_core::update`; the firmware side is `src/firmware/src/update.rs` and `storage.rs`.
 
 ## Summary
 
@@ -132,7 +133,7 @@ USB reflash for the partition table anyway, so the bootloader goes on at the sam
    records the slot and the node that sent `BeginFirmwareUpdate`. Writing it first means a power
    cut between the two leaves the old image with a marker for the other slot, which it clears.
 2. On the first start the bootloader changes the state to PendingVerify.
-3. The new firmware follows PunderCAN's rule (docs/design.md, "Rollback"; `dps_core::update::confirm`):
+3. The new firmware follows PunderCAN's rule (docs/design.md, "Rollback"; `pundercan::update::confirm`):
    - **With a marker for the running slot** (it came over CAN), it marks itself Valid once it has
      worked on the bus for 10 s without a break: CAN started and NodeStatus going out, its own
      frames being sent, and NodeStatus heard from the marker's node within the last 3 s. Its own

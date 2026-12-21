@@ -1,90 +1,61 @@
-//! Serving `param.GetSet` and `param.ExecuteOpcode` from the parameter table.
+//! Serving `param.GetSet` and `param.ExecuteOpcode` from the parameter table: DPS's [`Params`] as
+//! a `pundercan` [`ParamTable`]. The GetSet and opcode rules are `pundercan::dronecan::param`.
 
-use super::types::protocol::{
-    ExecuteOpcodeRequest, ExecuteOpcodeResponse, GetSetRequest, GetSetResponse, NumericValue, Value,
-};
 use crate::params::{self, ParamId, Params};
+use pundercan::dronecan::param::{ParamDef, ParamTable, ParamValue};
 
-fn to_dronecan(v: params::Value) -> Value {
+pub use pundercan::dronecan::param::{Opcode, execute_opcode_response, get_set, opcode};
+
+fn to_param(v: params::Value) -> ParamValue {
     match v {
-        params::Value::Int(i) => Value::Integer(i),
-        params::Value::Real(r) => Value::Real(r),
+        params::Value::Int(i) => ParamValue::Int(i),
+        params::Value::Real(r) => ParamValue::Real(r),
     }
 }
 
-fn to_numeric(v: params::Value) -> NumericValue {
-    match v {
-        params::Value::Int(i) => NumericValue::Integer(i),
-        params::Value::Real(r) => NumericValue::Real(r),
+impl ParamTable for Params {
+    type Id = ParamId;
+
+    fn by_name(&self, name: &str) -> Option<ParamId> {
+        ParamId::from_name(name)
     }
-}
 
-/// Answers a GetSet request. The parameter is found by `name`, or by `index` when the name is
-/// empty; an unknown one gets an empty response (empty name), as the standard requires. A
-/// non-empty `value` is set first; a value of the wrong type or out of range is ignored and the
-/// current value returned, so the client sees it didn't take. Returns the response and, if the
-/// value changed, which parameter.
-pub fn get_set(params: &mut Params, req: &GetSetRequest) -> (GetSetResponse, Option<ParamId>) {
-    let id = if req.name.is_empty() {
-        ParamId::from_index(req.index as usize)
-    } else {
-        core::str::from_utf8(req.name.as_slice())
-            .ok()
-            .and_then(ParamId::from_name)
-    };
-    let Some(id) = id else {
-        return (GetSetResponse::default(), None);
-    };
-
-    let new_value = match req.value {
-        Value::Integer(i) => Some(params::Value::Int(i)),
-        Value::Real(r) => Some(params::Value::Real(r)),
-        Value::Boolean(b) => Some(params::Value::Int(b as i64)),
-        Value::Empty | Value::String(_) => None,
-    };
-    let changed = match new_value {
-        Some(v) => params.set(id, v) == Ok(true),
-        None => false,
-    };
-
-    let def = id.def();
-    let response = GetSetResponse {
-        value: to_dronecan(params.get(id)),
-        default_value: to_dronecan(def.default),
-        max_value: to_numeric(def.max),
-        min_value: to_numeric(def.min),
-        name: def.name.into(),
-    };
-    (response, changed.then_some(id))
-}
-
-/// What an ExecuteOpcode request asks for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Opcode {
-    /// Save the current parameters to flash.
-    Save,
-    /// Restore the defaults and clear the saved record.
-    Erase,
-}
-
-/// `None` for an opcode the standard doesn't define; reply with [`execute_opcode_response`]`(false)`.
-pub fn opcode(req: &ExecuteOpcodeRequest) -> Option<Opcode> {
-    match req.opcode {
-        ExecuteOpcodeRequest::SAVE => Some(Opcode::Save),
-        ExecuteOpcodeRequest::ERASE => Some(Opcode::Erase),
-        _ => None,
+    fn by_index(&self, index: usize) -> Option<ParamId> {
+        ParamId::from_index(index)
     }
-}
 
-pub fn execute_opcode_response(ok: bool) -> ExecuteOpcodeResponse {
-    ExecuteOpcodeResponse { argument: 0, ok }
+    fn def(&self, id: ParamId) -> ParamDef {
+        let def = id.def();
+        ParamDef {
+            name: def.name,
+            default: to_param(def.default),
+            min: to_param(def.min),
+            max: to_param(def.max),
+        }
+    }
+
+    fn get(&self, id: ParamId) -> ParamValue {
+        to_param(Params::get(self, id))
+    }
+
+    /// A value of the wrong type or out of range is refused (false), as is the same value.
+    fn set(&mut self, id: ParamId, value: ParamValue) -> bool {
+        let value = match value {
+            ParamValue::Int(i) => params::Value::Int(i),
+            ParamValue::Real(r) => params::Value::Real(r),
+        };
+        Params::set(self, id, value) == Ok(true)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dronecan::types::Bytes;
     use crate::params::DEFS;
+    use pundercan::dronecan::types::Bytes;
+    use pundercan::dronecan::types::protocol::{
+        ExecuteOpcodeRequest, ExecuteOpcodeResponse, GetSetRequest, NumericValue, Value,
+    };
 
     fn by_name(name: &str, value: Value) -> GetSetRequest {
         GetSetRequest {

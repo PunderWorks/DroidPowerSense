@@ -17,7 +17,6 @@ jobs:
     outputs:
       pcb: ${{ github.event_name != 'pull_request' || steps.filter.outputs.pcb == 'true' }}
       firmware: ${{ github.event_name != 'pull_request' || steps.filter.outputs.firmware == 'true' }}
-      dsdl: ${{ github.event_name != 'pull_request' || steps.filter.outputs.dsdl == 'true' }}
       installer: ${{ github.event_name != 'pull_request' || steps.filter.outputs.installer == 'true' }}
     steps:
       - uses: actions/checkout@v7
@@ -36,14 +35,10 @@ jobs:
             firmware:
               - 'src/**'
               - 'bootloader/**'
-              - 'dsdl/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
               - '.cargo/**'
-              - '.github/workflows/ci.yml'
-            dsdl:
-              - 'dsdl/**'
               - '.github/workflows/ci.yml'
             installer:
               - 'installer/**'
@@ -181,34 +176,6 @@ jobs:
       - name: Build ESP32-C5 firmware
         run: cargo build --locked -p dps-firmware --release --target riscv32imac-unknown-none-elf
 
-  # ── DSDL copy ─────────────────────────────────────────────────────────────
-  # dsdl/punderworks/ is a copy of PunderCAN's, the source of truth for the
-  # punderworks.* types, taken at the commit in dsdl/PUNDERCAN_COMMIT. Fails on
-  # any difference, so the copy can't be edited here or drift from its pin.
-  dsdl:
-    name: DSDL Matches PunderCAN
-    needs: changes
-    if: needs.changes.outputs.dsdl == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Read the PunderCAN pin
-        id: pin
-        run: echo "commit=$(tr -d '[:space:]' < dsdl/PUNDERCAN_COMMIT)" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout PunderCAN at the pin
-        uses: actions/checkout@v7
-        with:
-          repository: PunderWorks/PunderCAN
-          ref: ${{ steps.pin.outputs.commit }}
-          path: pundercan
-
-      - name: Compare dsdl/punderworks
-        run: diff -r dsdl/punderworks pundercan/dsdl/punderworks
-
   # ── Firmware installer packaging ─────────────────────────────────────────
   # scripts/installer_manifest.py lays out the web installer's images
   # (.github/workflows/installer.yml, which deploys from main). Its tests run
@@ -234,7 +201,7 @@ jobs:
   ci-result:
     name: CI Result
     if: always()
-    needs: [changes, stackup, firmware, dsdl, installer]
+    needs: [changes, stackup, firmware, installer]
     runs-on: ubuntu-latest
 
     steps:

@@ -2,17 +2,20 @@
 //! the mapping from board state to message fields, kept here so the firmware only fills in
 //! measurements and sends.
 
-use super::types::Bytes;
-use super::types::power::{BatteryInfo, CircuitStatus};
-use super::types::protocol::{
-    GetNodeInfoResponse, HardwareVersion, Health, NodeStatus, SoftwareVersion, mode,
-};
-use super::types::punderworks::{BoardStatus, Event, GetBatteryPresetResponse};
 use crate::circuit::CircuitId;
 use crate::preset::{PRESETS, Preset};
 use crate::status::{self, CutoffReason, StatusFlags};
-use crate::update::descriptor::AppDescriptor;
-use crate::update::transfer;
+use crate::update::SECTOR_SIZE;
+use pundercan::dronecan::node;
+use pundercan::dronecan::types::Bytes;
+use pundercan::dronecan::types::power::{BatteryInfo, CircuitStatus};
+use pundercan::dronecan::types::protocol::{GetNodeInfoResponse, Health, NodeStatus, mode};
+use pundercan::dronecan::types::punderworks::power::{
+    BoardStatus, Event, GetBatteryPresetResponse,
+};
+use pundercan::update::descriptor::AppDescriptor;
+use pundercan::update::image::CHIP_ID_ESP32C5;
+use pundercan::update::transfer;
 
 /// GetNodeInfo `name`.
 pub const NODE_NAME: &str = "com.punderworks.droidpowersense";
@@ -39,6 +42,7 @@ pub const fn app_descriptor(software: (u8, u8, u8), vcs_commit: u32) -> AppDescr
 /// built with rollback.
 pub const fn update_board(rollback: bool) -> transfer::Board {
     transfer::Board {
+        chip_id: CHIP_ID_ESP32C5,
         name: NODE_NAME.as_bytes(),
         hw_major: HARDWARE_VERSION.0,
         hw_minor: HARDWARE_VERSION.1,
@@ -69,39 +73,24 @@ pub fn node_status(uptime_sec: u32, flags: &StatusFlags) -> NodeStatus {
 
 /// A firmware update's part in NodeStatus: mode SOFTWARE_UPDATE while one runs, and health at
 /// least WARNING for a while after one fails.
-pub fn with_update(mut status: NodeStatus, updating: bool, failed_recently: bool) -> NodeStatus {
-    if updating {
-        status.mode = mode::SOFTWARE_UPDATE;
-    }
-    if failed_recently && status.health == Health::Ok {
-        status.health = Health::Warning;
-    }
-    status
-}
+pub use node::with_update;
 
-/// The GetNodeInfo response: the software version and commit from this build's descriptor;
-/// `unique_id` the eFuse MAC, zero-padded.
+/// The GetNodeInfo response: the software version and commit from this build's descriptor, this
+/// board's name and hardware version; `unique_id` the eFuse MAC, zero-padded.
 pub fn node_info(
     status: NodeStatus,
     descriptor: &AppDescriptor,
     unique_id: [u8; 16],
 ) -> GetNodeInfoResponse {
-    GetNodeInfoResponse {
-        status,
-        software_version: SoftwareVersion {
-            major: descriptor.sw_major,
-            minor: descriptor.sw_minor,
-            optional_field_flags: SoftwareVersion::FLAG_VCS_COMMIT,
-            vcs_commit: descriptor.vcs_commit,
-            ..Default::default()
-        },
-        hardware_version: HardwareVersion {
-            major: HARDWARE_VERSION.0,
-            minor: HARDWARE_VERSION.1,
-            unique_id,
-            ..Default::default()
-        },
-        name: NODE_NAME.into(),
+    node::node_info(status, descriptor, HARDWARE_VERSION, unique_id, NODE_NAME)
+}
+
+/// The OTA slot an update writes, at `address` with `size` bytes, erased a sector at a time.
+pub const fn update_slot(address: u32, size: u32) -> transfer::Slot {
+    transfer::Slot {
+        address,
+        size,
+        sector_size: SECTOR_SIZE,
     }
 }
 
@@ -238,6 +227,7 @@ pub fn battery_preset(index: u8) -> GetBatteryPresetResponse {
 mod tests {
     use super::*;
     use crate::preset;
+    use pundercan::dronecan::types::protocol::SoftwareVersion;
 
     fn flags() -> StatusFlags {
         StatusFlags {
@@ -279,6 +269,14 @@ mod tests {
         assert!(desc.fits(b.name, b.hw_major, b.hw_minor));
         assert_eq!(desc.board_name(), NODE_NAME.as_bytes());
         assert!(!desc.fits_hardware(HARDWARE_VERSION.0, HARDWARE_VERSION.1 + 1));
+        assert_eq!(b.chip_id, CHIP_ID_ESP32C5);
+    }
+
+    #[test]
+    fn the_update_slot_is_erased_a_sector_at_a_time() {
+        let slot = update_slot(0x1_0000, 0x1F_0000);
+        assert_eq!((slot.address, slot.size), (0x1_0000, 0x1F_0000));
+        assert_eq!(slot.sector_size, 0x1000);
     }
 
     #[test]

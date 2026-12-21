@@ -7,19 +7,19 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use dps_core::dronecan::RX_CAPACITY;
 use dps_core::dronecan::board;
-use dps_core::dronecan::types::file::{
-    BeginFirmwareUpdateRequest, BeginFirmwareUpdateResponse, GetInfo, GetInfoRequest, Read,
-    ReadRequest,
-};
-use dps_core::dronecan::types::{Payload, Service};
-use dps_core::update::confirm::{Action, BusHealth, Confirmer, State};
-use dps_core::update::transfer::{Step, Update};
 use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::{Mutex as BlockingMutex, raw::CriticalSectionRawMutex};
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Timer};
 use log::{error, info, warn};
+use pundercan::dronecan::types::file::{
+    BeginFirmwareUpdateRequest, BeginFirmwareUpdateResponse, GetInfo, GetInfoRequest, Read,
+    ReadRequest,
+};
+use pundercan::dronecan::types::{Payload, Service};
+use pundercan::update::confirm::{Action, BusHealth, Confirmer, State};
+use pundercan::update::transfer::{Step, Update};
 
 use crate::can::{self, Tx};
 use crate::shared;
@@ -53,7 +53,7 @@ fn with_update<R>(f: impl FnOnce(&mut Update) -> R) -> Option<R> {
 
 /// NodeStatus with the update's part: mode SOFTWARE_UPDATE while one runs, WARNING after one
 /// fails.
-pub fn node_status(uptime_sec: u32) -> dps_core::dronecan::types::protocol::NodeStatus {
+pub fn node_status(uptime_sec: u32) -> pundercan::dronecan::types::protocol::NodeStatus {
     let status = shared::with(|c| c.node_status(uptime_sec));
     let now = shared::now_ms();
     let (updating, failed) =
@@ -92,7 +92,7 @@ pub async fn begin(caller: u8, req: &BeginFirmwareUpdateRequest) -> BeginFirmwar
             }
         }
     }
-    let load = shared::with(|c| c.update_load(shared::now_ms()));
+    let load = shared::with(|c| c.update_load(shared::now_ms()).conditions());
     let resp = with_update(|u| u.begin(caller, req, load)).expect("made above");
     if resp.error == BeginFirmwareUpdateResponse::ERROR_OK {
         info!("firmware update from node {caller}");
@@ -169,7 +169,7 @@ async fn handle(r: Response) {
 async fn step(tx: &Tx) {
     loop {
         let now = shared::now_ms();
-        let load = shared::with(|c| c.update_load(now));
+        let load = shared::with(|c| c.update_load(now).conditions());
         let Some(Some(step)) = with_update(|u| u.poll(load, now)) else {
             return;
         };

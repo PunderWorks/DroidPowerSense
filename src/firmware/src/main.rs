@@ -31,10 +31,9 @@ use core::sync::atomic::Ordering;
 
 use dps_core::circuit::CircuitId;
 use dps_core::controller::Controller;
-use dps_core::dronecan::{bit_timing, board};
+use dps_core::dronecan::board;
 use dps_core::ina237::Settings;
 use dps_core::status::Event;
-use dps_core::update::descriptor::AppDescriptor;
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 use esp_backtrace as _;
@@ -49,6 +48,8 @@ use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::uart::Uart;
 use log::{error, info, warn};
+use pundercan::dronecan::bit_timing;
+use pundercan::update::descriptor::AppDescriptor;
 use static_cell::StaticCell;
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -101,7 +102,7 @@ const fn parse_hex(s: &str) -> u32 {
 /// The PunderWorks bus timing from dps-core: 1 Mbit/s from the 80 MHz PLL, prescaler 4, 20 time
 /// quanta (1 + 10 + 5 + 4), sampling at 80 %. Host-tested there; checked against esp-hal here.
 const CAN_TIMING: Timing = {
-    let t = bit_timing::BUS;
+    let t = bit_timing::ESP32C5;
     Timing {
         baud_rate_prescaler: t.prescaler,
         propagation_segment: t.propagation_segment,
@@ -112,7 +113,7 @@ const CAN_TIMING: Timing = {
 };
 const _: () = {
     assert!(CAN_TIMING.is_valid(&NOMINAL_TIMING_LIMITS));
-    assert!(CAN_TIMING.bit_rate(bit_timing::CLOCK_HZ) == 1_000_000);
+    assert!(CAN_TIMING.bit_rate(bit_timing::ESP32C5_CLOCK_HZ) == 1_000_000);
     assert!(CAN_TIMING.sample_point_permille() == 800);
 };
 

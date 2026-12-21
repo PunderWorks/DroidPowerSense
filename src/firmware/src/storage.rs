@@ -10,23 +10,25 @@
 //! handler among them, wait until it finishes (a sector erase takes tens of milliseconds). The
 //! overcurrent cutoff itself doesn't wait: its ETM path is hardware (`cutoff.rs`).
 
+use dps_core::dronecan::board;
 use dps_core::params::Params;
 use dps_core::params::storage::{self, LoadError, Slots};
-use dps_core::update::confirm::BootFacts;
-use dps_core::update::marker::{self, Marker};
-use dps_core::update::transfer::Slot;
+use dps_core::update::{MARKER_ADDRESS, SECTOR_SIZE};
 use esp_bootloader_esp_idf::ota::OtaImageState;
 use esp_bootloader_esp_idf::ota_updater::OtaUpdater;
 use esp_bootloader_esp_idf::partitions::{
     self, DataPartitionSubType, FlashStorage, PARTITION_TABLE_MAX_LEN, PartitionEntry,
     PartitionType,
 };
+use pundercan::update::confirm::BootFacts;
+use pundercan::update::marker::{self, Marker};
+use pundercan::update::transfer::Slot;
 
-const SECTOR: u32 = 4096;
+const SECTOR: u32 = SECTOR_SIZE;
 /// Where `nvs` must start for the marker's sector (0xB000) to be its third.
 const NVS_OFFSET: u32 = 0x9000;
 /// The marker's sector, within `nvs`.
-const MARKER_OFFSET: u32 = marker::ADDRESS - NVS_OFFSET;
+const MARKER_OFFSET: u32 = MARKER_ADDRESS - NVS_OFFSET;
 const _: () = assert!(MARKER_OFFSET == 2 * SECTOR);
 /// The record, padded to the 4-byte write granularity.
 const PADDED: usize = storage::SIZE.next_multiple_of(4);
@@ -125,10 +127,7 @@ impl Storage {
     /// The slot an update writes: the OTA slot not running.
     pub fn next_slot(&mut self) -> Result<Slot, Error> {
         let entry = self.next_slot_entry()?;
-        Ok(Slot {
-            address: entry.offset(),
-            size: entry.len(),
-        })
+        Ok(board::update_slot(entry.offset(), entry.len()))
     }
 
     /// The next slot's partition entry, looked up once: the running slot doesn't change until

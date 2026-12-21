@@ -258,7 +258,7 @@ impl Params {
 pub mod storage {
 
     use super::{DEFS, Kind, ParamId, Params, Value};
-    use crate::crc::crc32;
+    use pundercan::crc32::crc32;
 
     const MAGIC: [u8; 4] = *b"DPSP";
     /// 2 adds the sequence number; 1 (no sequence number) still loads.

@@ -349,8 +349,8 @@ keep their defaults, and unknown indexes or out-of-range values are skipped.
 
 **Bit timing:** the PunderWorks standard, 1 Mbit/s sampling at 80 % (PunderCAN docs/design.md),
 SJW 3. On the C5 that's the 80 MHz PLL ÷ 4 = 20 MHz quanta, 20 tq per bit (1 + 10 + 5 + 4). The
-values live in `dps_core::dronecan::bit_timing`, host-tested for 1 Mbit/s and 80 %, and the firmware
-checks them against esp-hal's limits at compile time. 80 % is the one sample point every
+values are `pundercan::dronecan::bit_timing::ESP32C5`, host-tested for 1 Mbit/s and 80 % in
+PunderCAN, and the firmware checks them against esp-hal's limits at compile time. 80 % is the one sample point every
 PunderWorks node can share: the ESP32-S3 and C3 TWAI reach it with 20 tq, and 87.5 % isn't usable
 on them.
 
@@ -417,15 +417,15 @@ The source of truth for the `punderworks.*` types is
 every PunderWorks ID. The power family's block is messages 20600–20619 and services 218–223; take a
 new ID from there, through a PunderCAN change. The four types below are frozen.
 
-[`dsdl/punderworks/`](../dsdl/punderworks/) here is an exact copy, pinned to the PunderCAN commit in
-[`dsdl/PUNDERCAN_COMMIT`](../dsdl/PUNDERCAN_COMMIT); CI fails if it differs. A type changes in
-PunderCAN first; DPS then bumps the pin and copies the folder in one PR. Amidala generates its code
-from PunderCAN, not from this copy.
+DPS takes the types, with the rest of the DroneCAN protocol, from PunderCAN's Rust crate
+(`pundercan`, in its `rust/`), a git dependency pinned by tag in the workspace `Cargo.toml`. A type
+changes in PunderCAN first; DPS then bumps the tag. Amidala generates its code from the same
+PunderCAN release.
 
 The multi-frame transfer CRC is seeded with each type's data type signature, which is computed
 from its DSDL text, so a receiver with a different definition drops every multi-frame transfer of
-that type. `src/core/tests/dsdl_signatures.rs` recomputes the signatures from the `.uavcan` files
-on every test run, so the firmware's constants can't drift from them.
+that type. The crate's `dsdl_signatures` test recomputes the signatures from PunderCAN's `.uavcan`
+files on every PunderCAN CI run, so the constants can't drift from them.
 
 | ID | Type | Signature | Frames |
 |---|---|---|---|
