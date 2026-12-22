@@ -25,6 +25,8 @@ before changing the hardware, and add to it rather than re-deciding something al
 - `installer/` — the web firmware installer (Web Serial, esptool-js 0.7.1 vendored), deployed to
   GitHub Pages by `.github/workflows/installer.yml` with the latest release's images, packaged by
   `scripts/installer_manifest.py` (tested by `scripts/test_installer_manifest.py`).
+- `CHANGELOG.md` — each firmware release's notes, checked by `scripts/changelog.py` (tested by
+  `scripts/test_changelog.py`); see Releasing.
 - `src/` — firmware (Rust, ESP32-C5), a Cargo workspace rooted at the repo's `Cargo.toml`:
   `src/core/` (`dps-core`, all logic, `no_std`, host-tested) and `src/firmware/` (`dps-firmware`,
   the ESP32-C5 binary: thin peripheral adapters). The DroneCAN protocol itself (wire encoding,
@@ -59,7 +61,8 @@ KiCad schematics (there are none). Hardware work follows the `pcb-design` skill.
   planned assembler). Connectors, headers and the ESP32 module sockets are hand-soldered.
 - CI (`.github/workflows/ci.yml`) runs the Stackup check, BOM check and PCB sync check on PCB
   changes only; firmware jobs (ESP32 build + unit tests) run only on firmware changes. The
-  only required check on `main` should be `CI Result`; add any new job to its `needs` list.
+  `changelog` job runs on every PR (see Releasing). The only required check on `main` should
+  be `CI Result`; add any new job to its `needs` list.
 
 ## Firmware
 
@@ -86,10 +89,28 @@ Amidala host.
   Rebuilding the bootloader needs ESP-IDF (`bootloader/README.md`); never hand-edit
   `bootloader.bin` or its `sdkconfig`.
 
-**Releasing:** bump `version` in `src/firmware/Cargo.toml` (the descriptor and GetNodeInfo report
-it), land that PR, then publish a GitHub release tagged `v<version>`. The installer workflow builds the
-tag, refuses a tag that doesn't match the version, attaches the images to the release
-(`dps-<version>-firmware.bin` is also the image Amidala sends over CAN) and redeploys the installer.
+**Releasing:** every firmware release has an entry in `CHANGELOG.md`, and that entry is its release
+notes. CI's `changelog` job runs on every PR and fails if `src/firmware/Cargo.toml` names a version
+with no dated entry (`python3 scripts/changelog.py check`), so a version bump brings its entry in the
+same PR. There's no `## Unreleased` section (the check refuses one): the changelog lists only what
+shipped. Whoever bumps the version writes the entry from the PRs since the last release
+(`git log --oneline vX.Y.Z..HEAD`). This follows Amidala's pattern.
+
+1. Open a PR that bumps `version` in `src/firmware/Cargo.toml` (the descriptor and GetNodeInfo
+   report it) and adds the entry, newest first, as
+   `## [X.Y.Z](https://github.com/PunderWorks/DroidPowerSense/releases/tag/vX.Y.Z) - YYYY-MM-DD`.
+   Use `###` headings inside it (Before you update, Added, Changed, Fixed, ...), and give PR
+   numbers.
+2. Once it lands, publish the release from that commit, with the notes taken from the changelog:
+   ```
+   gh release create vX.Y.Z --target main --title "Firmware X.Y.Z" --notes-file <(python3 scripts/changelog.py notes X.Y.Z --release)
+   ```
+   `--release` adds the "Installing" section. The installer workflow builds the tag, refuses a tag
+   that doesn't match the version, attaches the images to the release
+   (`dps-<version>-firmware.bin` is also the image Amidala sends over CAN) and redeploys the
+   installer.
+3. Fix a typo in a published release's notes in `CHANGELOG.md` too, so the two agree.
+
 The installer writes what `cargo flash` writes: bootloader at 0x2000, table at 0x8000, otadata
 erased, app in ota_0, and leaves NVS alone. Keep the two in step.
 

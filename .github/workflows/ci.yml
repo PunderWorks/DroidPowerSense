@@ -193,6 +193,24 @@ jobs:
       - name: Test the packaging script
         run: python3 -m unittest discover -s scripts -p 'test_installer_manifest.py'
 
+  # ── Changelog ─────────────────────────────────────────────────────────────
+  # Runs on every PR, whatever it touches (it takes seconds): CHANGELOG.md must
+  # have a dated entry for the version in src/firmware/Cargo.toml, so a version
+  # bump can't land without its release notes. See "Releasing" in AGENTS.md.
+  changelog:
+    name: Changelog
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Test the changelog script
+        run: python3 -m unittest discover -s scripts -p 'test_changelog.py'
+
+      - name: Check CHANGELOG.md has an entry for this version
+        run: python3 scripts/changelog.py check
+
   # ── Single required check ─────────────────────────────────────────────────
   # The one status check to require on main. Jobs above may be skipped when a
   # PR doesn't touch their area; this job always runs and fails if any job
@@ -201,7 +219,7 @@ jobs:
   ci-result:
     name: CI Result
     if: always()
-    needs: [changes, stackup, firmware, installer]
+    needs: [changes, stackup, firmware, installer, changelog]
     runs-on: ubuntu-latest
 
     steps:
