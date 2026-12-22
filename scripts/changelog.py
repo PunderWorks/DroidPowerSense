@@ -118,13 +118,43 @@ def notes(text, version):
     return e.body if e else None
 
 
+_BLOCK_START = re.compile(r"\s*([-*+]|\d+[.)])\s|\s*#|\s*\||\s*>")
+
+
+def wrapped_lines(text):
+    """1-based numbers of the lines in release entries that continue the line above: a
+    paragraph or list item wrapped by hand. GitHub's release page turns each such line break
+    into a visible one, so every paragraph and list item goes on one line, as in Amidala's.
+    Lines in code fences, list items, headings, tables and quotes start blocks and don't count."""
+    found = []
+    fence = False
+    in_entries = False
+    prev = ""
+    for n, line in enumerate(text.replace("\r\n", "\n").split("\n"), 1):
+        if line.startswith("```"):
+            fence = not fence
+            prev = ""
+            continue
+        if fence:
+            continue
+        if line.startswith("## "):
+            in_entries = True
+        elif (in_entries and line.strip() and prev.strip() and not prev.lstrip().startswith("#")
+              and not _BLOCK_START.match(line)):
+            found.append(n)
+        prev = line
+    return found
+
+
 def problems(text, version):
     """What's wrong with CHANGELOG.md for releasing `version`; empty when fine."""
     try:
         entries = parse(text)
     except ValueError as err:
         return [str(err)]
-    found = []
+    found = ["line %d: continues the line above; put each paragraph and list item on one "
+             "line, since GitHub's release page shows every line break" % n
+             for n in wrapped_lines(text)]
     seen = set()
     for e in entries:
         if e.version in seen:
