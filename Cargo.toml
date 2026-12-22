@@ -18,7 +18,7 @@ publish = false
 [workspace.dependencies]
 # The PunderWorks DroneCAN crate (PunderCAN's rust/): the wire encoding, transfers, data types and
 # firmware-update logic every PunderWorks Rust board shares. Bump the tag to take a PunderCAN release.
-pundercan = { git = "https://github.com/PunderWorks/PunderCAN", tag = "v0.9.0" }
+pundercan = { git = "https://github.com/PunderWorks/PunderCAN", tag = "v0.10.0" }
 
 [profile.dev]
 # Unoptimised code is too slow and too large for the ESP32-C5.
