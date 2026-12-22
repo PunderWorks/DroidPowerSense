@@ -100,7 +100,8 @@ shipped. Whoever bumps the version writes the entry from the PRs since the last 
    report it) and adds the entry, newest first, as
    `## [X.Y.Z](https://github.com/PunderWorks/DroidPowerSense/releases/tag/vX.Y.Z) - YYYY-MM-DD`.
    Use `###` headings inside it (Before you update, Added, Changed, Fixed, ...), and give PR
-   numbers.
+   numbers. Write each paragraph and list item on one line: the release page shows every line
+   break, and the check refuses a wrapped line.
 2. Once it lands, publish the release from that commit, with the notes taken from the changelog:
    ```
    gh release create vX.Y.Z --target main --title "Firmware X.Y.Z" --notes-file <(python3 scripts/changelog.py notes X.Y.Z --release)

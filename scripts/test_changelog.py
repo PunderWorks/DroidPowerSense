@@ -106,6 +106,30 @@ class ProblemsTest(unittest.TestCase):
         text = "## 1.1.0 - 2026-12-19\n\n```\n## Unreleased\n```\n"
         self.assertEqual(changelog.problems(text, "1.1.0"), [])
 
+    def test_a_wrapped_list_item_is_refused(self):
+        # v0.1.0's notes went out wrapped at 100 columns, and the release page broke each
+        # bullet mid-sentence.
+        text = "## 1.1.0 - 2026-12-19\n\n### Added\n- A long item that goes\n  on to a second line.\n"
+        found = changelog.problems(text, "1.1.0")
+        self.assertEqual(len(found), 1)
+        self.assertIn("line 5: continues the line above", found[0])
+
+    def test_a_wrapped_paragraph_is_refused(self):
+        text = "## 1.1.0 - 2026-12-19\n\nThe first\nrelease.\n"
+        self.assertEqual(changelog.wrapped_lines(text), [4])
+
+    def test_lists_headings_tables_and_fences_are_not_wrapping(self):
+        text = ("## 1.1.0 - 2026-12-19\n"
+                "Intro under the heading.\n"
+                "### Added\n- one\n- two\n  - nested\n1. first\n2) second\n"
+                "| a | b |\n|---|---|\n> quote\n"
+                "```\nline one\nline two\n```\n")
+        self.assertEqual(changelog.wrapped_lines(text), [])
+
+    def test_the_intro_above_the_entries_may_wrap(self):
+        text = "# Changelog\n\nAn intro\nwrapped by hand.\n\n## 1.1.0 - 2026-12-19\n\n- x\n"
+        self.assertEqual(changelog.problems(text, "1.1.0"), [])
+
     def test_malformed_heading_is_reported_not_raised(self):
         found = changelog.problems("## Notes\n", "1.0.0")
         self.assertEqual(len(found), 1)
