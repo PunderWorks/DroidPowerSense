@@ -1251,8 +1251,8 @@ dependencies = [
 
 [[package]]
 name = "pundercan"
-version = "0.9.0"
-source = "git+https://github.com/PunderWorks/PunderCAN?tag=v0.9.0#bc2025de3180d2fc1b82e1b88222242a6e070349"
+version = "0.10.0"
+source = "git+https://github.com/PunderWorks/PunderCAN?tag=v0.10.0#88d5569adeb76733a5f3b76a69518fccf6508c35"
 dependencies = [
  "sha2",
 ]
